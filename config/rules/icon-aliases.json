@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "aliases": {
+    "chrome": ["googlechrome", "chrome", "msedge", "edge"],
+    "code": ["code", "vscode", "visualstudiocode"],
+    "weixin": ["weixin", "wechat"],
+    "winword": ["winword", "word"],
+    "excel": ["excel"],
+    "powerpnt": ["powerpnt", "powerpoint"],
+    "olk": ["olk", "outlook"],
+    "notepad": ["notepad"],
+    "explorer": ["explorer"]
+  },
+  "stateIcons": {
+    "recyclebin": {
+      "empty": "bin-empty",
+      "full": "bin-full",
+      "detect": "recyclebin-size"
+    }
+  }
+}

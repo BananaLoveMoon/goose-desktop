@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'" />
+  <title>Goose Desktop 设置</title>
+  <link rel="stylesheet" href="settings.css" />
+</head>
+<body>
+  <header class="page-head">
+    <div class="head-mark">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 14c0-4.4 3.6-8 8-8s8 3.6 8 8-3.6 8-8 8H6a2 2 0 0 1-2-2v-6z"
+              fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+        <circle cx="15.4" cy="11.2" r="1.2" fill="currentColor" />
+        <path d="M3 15.6h3.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+      </svg>
+      <div>
+        <h1>Goose Desktop 设置</h1>
+        <p class="sub">改动即时生效，无需重启应用</p>
+      </div>
+    </div>
+    <span class="version" id="version">v0.3.0</span>
+  </header>
+
+  <main class="page-body">
+    <!-- ---------- 外观 ---------- -->
+    <section class="group">
+      <h2>外观</h2>
+
+      <div class="row">
+        <label for="position">
+          <span class="label">Dock 位置</span>
+          <span class="hint">贴靠屏幕的哪一侧</span>
+        </label>
+        <select id="position">
+          <option value="bottom">底部</option>
+          <option value="top">顶部</option>
+          <option value="left">左侧</option>
+          <option value="right">右侧</option>
+        </select>
+      </div>
+
+      <div class="row">
+        <label for="dockHeight">
+          <span class="label">Dock 高度</span>
+          <span class="hint">仅上下贴靠时生效</span>
+        </label>
+        <div class="control">
+          <input type="range" id="dockHeight" min="44" max="110" step="2" />
+          <output id="dockHeightOut">62 px</output>
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="iconSize">
+          <span class="label">图标大小</span>
+          <span class="hint">Dock 内图标的基准尺寸</span>
+        </label>
+        <div class="control">
+          <input type="range" id="iconSize" min="28" max="76" step="2" />
+          <output id="iconSizeOut">46 px</output>
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="magnification">
+          <span class="label">悬停放大倍数</span>
+          <span class="hint">1.00 表示不放大</span>
+        </label>
+        <div class="control">
+          <input type="range" id="magnification" min="1" max="2" step="0.05" />
+          <output id="magnificationOut">1.35 ×</output>
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="opacity">
+          <span class="label">面板透明度</span>
+          <span class="hint">毛玻璃底板的整体不透明度</span>
+        </label>
+        <div class="control">
+          <input type="range" id="opacity" min="0.3" max="1" step="0.02" />
+          <output id="opacityOut">0.92</output>
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="theme">
+          <span class="label">主题</span>
+          <span class="hint">跟随系统时由系统明暗偏好决定</span>
+        </label>
+        <select id="theme">
+          <option value="auto">跟随系统</option>
+          <option value="dark">深色</option>
+          <option value="light">浅色</option>
+        </select>
+      </div>
+
+      <div class="row">
+        <label for="accentColor">
+          <span class="label">强调色</span>
+          <span class="hint">用于角标与选中态</span>
+        </label>
+        <div class="control">
+          <input type="color" id="accentColor" />
+          <output id="accentColorOut">#7fb2ff</output>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- 行为 ---------- -->
+    <section class="group">
+      <h2>行为</h2>
+
+      <div class="row">
+        <label for="autoHide">
+          <span class="label">自动隐藏</span>
+          <span class="hint">鼠标移开后 Dock 自动收起</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="autoHide" />
+          <span class="track"></span>
+        </label>
+      </div>
+
+      <div class="row">
+        <label for="hideDelay">
+          <span class="label">隐藏延迟</span>
+          <span class="hint">鼠标移开后等待多久收起</span>
+        </label>
+        <div class="control">
+          <input type="range" id="hideDelay" min="100" max="2000" step="50" />
+          <output id="hideDelayOut">400 ms</output>
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="tooltipDelay">
+          <span class="label">悬停提示延迟</span>
+          <span class="hint">显示图标名称前的等待时间</span>
+        </label>
+        <div class="control">
+          <input type="range" id="tooltipDelay" min="0" max="1500" step="50" />
+          <output id="tooltipDelayOut">500 ms</output>
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="showRunningIndicator">
+          <span class="label">显示运行指示</span>
+          <span class="hint">在图标下方标出已运行的进程</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="showRunningIndicator" />
+          <span class="track"></span>
+        </label>
+      </div>
+
+      <div class="row">
+        <label for="badgeEnabled">
+          <span class="label">未读角标</span>
+          <span class="hint">按规则轮询进程与回收站状态并标记角标</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="badgeEnabled" />
+          <span class="track"></span>
+        </label>
+      </div>
+
+      <div class="row">
+        <label for="display">
+          <span class="label">多显示器 Dock</span>
+          <span class="hint">桌面层与启动动画始终只出现在主屏</span>
+        </label>
+        <select id="display">
+          <option value="primary">仅主屏</option>
+          <option value="all">所有显示器</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- ---------- 启动 ---------- -->
+    <section class="group">
+      <h2>启动</h2>
+
+      <div class="row">
+        <label for="launchAtStartup">
+          <span class="label">开机自启</span>
+          <span class="hint">登录 Windows 后自动运行 Goose Desktop</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="launchAtStartup" />
+          <span class="track"></span>
+        </label>
+      </div>
+    </section>
+
+    <!-- ---------- 规则 ---------- -->
+    <section class="group">
+      <h2>规则</h2>
+
+      <p class="note">
+        规则文件包括图标别名、角标关注项与智能激活策略。把同名 JSON 放入用户规则目录即可覆盖内置默认值，
+        修改后点「重载规则」立即生效。
+      </p>
+
+      <div class="row">
+        <label>
+          <span class="label">用户规则目录</span>
+          <span class="hint" id="rulesPath">位于用户数据目录下的 rules 文件夹</span>
+        </label>
+        <div class="control">
+          <button type="button" id="openRulesDir" class="ghost">打开规则目录</button>
+          <button type="button" id="reloadRules" class="ghost">重载规则</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="page-foot">
+    <span class="tip" id="status">已加载当前设置</span>
+    <div class="foot-actions">
+      <button type="button" id="openConfigDir" class="ghost">打开配置目录</button>
+      <button type="button" id="restoreDefaults" class="danger">恢复默认</button>
+      <button type="button" id="closeBtn" class="primary">关闭</button>
+    </div>
+  </footer>
+
+  <script src="settings.js"></script>
+</body>
+</html>

@@ -52,6 +52,31 @@ const BUILTINS = [
   { name: '网络', path: 'shell:NetworkPlacesFolder', icon: svgIcon('net'), builtin: true }
 ];
 
+/**
+ * 解析主进程返回的图标条目。
+ * v0.3.0 起主进程返回 { dataUrl, builtin } 结构，旧版本返回纯 dataURL 字符串，
+ * 这里统一兼容；都拿不到时返回空串，由调用方回退到内置矢量图标。
+ */
+function resolveIcon(entry) {
+  if (typeof entry === 'string') return entry || '';
+  if (entry && typeof entry === 'object' && entry.dataUrl) return entry.dataUrl;
+  return '';
+}
+
+// ---------- 主题（明 / 暗 / 跟随系统） ----------
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyTheme(mode) {
+  const resolved = mode === 'auto'
+    ? (darkQuery.matches ? 'dark' : 'light')
+    : (mode === 'light' ? 'light' : 'dark');
+  document.documentElement.setAttribute('data-theme', resolved);
+}
+
+darkQuery.addEventListener('change', () => {
+  if ((window.__themeMode || 'auto') === 'auto') applyTheme('auto');
+});
+
 // ---------- 时钟 ----------
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 function updateClock() {
@@ -117,7 +142,7 @@ function renderQuick() {
     el.className = 'quick-item';
     const img = document.createElement('img');
     // 内置项在前，pins 的图标从 icons 数组偏移后取
-    img.src = icons[BUILTINS.length + i] || fallbackIcon(p.name);
+    img.src = resolveIcon(icons[BUILTINS.length + i]) || fallbackIcon(p.name);
     const span = document.createElement('span');
     span.textContent = p.name || '未命名';
     el.appendChild(img);
@@ -146,6 +171,8 @@ ctx.addEventListener('click', (e) => {
   if (action === 'refresh') { renderIcons(); renderQuick(); }
   else if (action === 'replay' && api) api.replayIntro();
   else if (action === 'config' && api) api.openConfigDir();
+  else if (action === 'settings' && api) api.openSettings();
+  else if (action === 'reload-rules' && api) api.reloadRules();
   else if (action === 'about') aboutModal.classList.remove('hidden');
   else if (action === 'back') goBack();
   else if (action === 'quit' && api) api.quit();
@@ -224,6 +251,22 @@ async function init() {
   updateClock();
   setInterval(updateClock, 1000);
   initDrift();
+
+  // 主题：读取当前设置并在设置变更时实时跟随
+  try {
+    const current = (api && api.getSettings && await api.getSettings()) || {};
+    window.__themeMode = current.theme || 'auto';
+  } catch (_) {
+    window.__themeMode = 'auto';
+  }
+  applyTheme(window.__themeMode);
+
+  if (api && api.onSettingsChanged) {
+    api.onSettingsChanged((s) => {
+      window.__themeMode = (s && s.theme) || 'auto';
+      applyTheme(window.__themeMode);
+    });
+  }
 
   try {
     pins = (api && await api.getPins()) || [];

@@ -252,3 +252,57 @@ body.revealed .card:nth-child(3) { animation-delay: .24s; }
 .modal-card p { font-size: 12.5px; line-height: 1.9; color: var(--muted); }
 .modal-meta { font-size: 11px !important; color: rgba(232,240,255,.4) !important; margin-top: 18px; }
 .modal-card .ghost-btn { width: 160px; margin: 22px auto 0; display: block; }
+
+/* ---------- 明色主题（v0.3.0 新增） ----------
+ * 通过 <html data-theme="light"> 覆盖颜色变量与少量写死的背景，
+ * 不新增任何图片或字体依赖。auto 模式由脚本按系统偏好切换。
+ */
+html[data-theme="light"] {
+  --fg: #1b2436;
+  --muted: rgba(27, 36, 54, 0.64);
+  --glass: rgba(255, 255, 255, 0.66);
+  --glass-hi: rgba(255, 255, 255, 0.78);
+  --line: rgba(27, 36, 54, 0.14);
+  --gold: #b0731c;
+  --ice: #4a6ea8;
+}
+
+html[data-theme="light"] #wallpaper::before {
+  background:
+    radial-gradient(ellipse at 78% 18%, rgba(150, 180, 240, 0.55), transparent 55%),
+    radial-gradient(ellipse at 18% 82%, rgba(255, 214, 150, 0.45), transparent 52%),
+    linear-gradient(145deg, #eef3fc 0%, #e3ebfa 38%, #dbe6fa 68%, #eef2fb 100%);
+}
+
+html[data-theme="light"] .aurora { opacity: 0.4; mix-blend-mode: normal; }
+html[data-theme="light"] .grid {
+  background-image:
+    linear-gradient(rgba(27, 36, 54, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(27, 36, 54, 0.05) 1px, transparent 1px);
+}
+html[data-theme="light"] .shade {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.35), transparent 24%, transparent 74%, rgba(210, 222, 242, 0.55));
+}
+html[data-theme="light"] .topbar {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.34));
+  border-bottom-color: rgba(27, 36, 54, 0.1);
+}
+html[data-theme="light"] .card { box-shadow: 0 10px 30px rgba(35, 55, 95, 0.12); }
+html[data-theme="light"] .icon span { text-shadow: 0 1px 4px rgba(255, 255, 255, 0.9); }
+html[data-theme="light"] .icon:hover { background: rgba(27, 36, 54, 0.06); border-color: rgba(27, 36, 54, 0.12); }
+html[data-theme="light"] .context-menu {
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 14px 38px rgba(35, 55, 95, 0.22);
+}
+html[data-theme="light"] .menu-item:hover { background: rgba(27, 36, 54, 0.08); }
+html[data-theme="light"] .modal { background: rgba(190, 205, 230, 0.55); }
+html[data-theme="light"] .modal-card {
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 24px 64px rgba(35, 55, 95, 0.22);
+}
+html[data-theme="light"] button {
+  background: rgba(255, 255, 255, 0.7);
+  border-color: rgba(27, 36, 54, 0.16);
+}
+html[data-theme="light"] button:hover { background: rgba(255, 255, 255, 0.95); }
+html[data-theme="light"] .hint { color: rgba(27, 36, 54, 0.5); }

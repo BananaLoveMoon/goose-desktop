@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "enabled": true,
+  "pollIntervalMs": 2500,
+  "rules": [
+    {
+      "id": "weixin",
+      "label": "微信",
+      "processes": ["weixin", "wechat"],
+      "titleKeywords": ["新消息", "未读", "条未读", "unread", "messages"],
+      "ignoreTitles": ["Default IME", "MSCTFIME UI"]
+    },
+    {
+      "id": "qq",
+      "label": "QQ",
+      "processes": ["qq", "qqnt"],
+      "titleKeywords": ["新消息", "未读", "条未读", "unread"],
+      "ignoreTitles": ["Default IME", "MSCTFIME UI"]
+    },
+    {
+      "id": "feishu",
+      "label": "飞书",
+      "processes": ["feishu", "lark"],
+      "titleKeywords": ["新消息", "未读", "条未读", "unread"],
+      "ignoreTitles": ["Default IME", "MSCTFIME UI"]
+    },
+    {
+      "id": "dingtalk",
+      "label": "钉钉",
+      "processes": ["dingtalk", "dingtalklauncher"],
+      "titleKeywords": ["新消息", "未读", "条未读", "unread"],
+      "ignoreTitles": ["Default IME", "MSCTFIME UI"]
+    }
+  ]
+}
