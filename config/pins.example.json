@@ -1,0 +1,17 @@
+[
+  {
+    "name": "文件资源管理器",
+    "path": "C:\\Windows\\explorer.exe",
+    "matchProcess": "explorer"
+  },
+  {
+    "name": "Microsoft Edge",
+    "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "matchProcess": "msedge"
+  },
+  {
+    "name": "Visual Studio Code",
+    "path": "C:\\Users\\<你的用户名>\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+    "matchProcess": "code"
+  }
+]

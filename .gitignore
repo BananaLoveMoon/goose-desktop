@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+*.log
+.DS_Store
+config/pins.json
+config/settings.json
+.vscode/
+*.local.json
