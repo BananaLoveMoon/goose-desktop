@@ -2,7 +2,8 @@
 
 /**
  * preload.js
- * 在隔离上下文中安全地暴露有限 API 给渲染层（Dock / 启动动画 / 桌面层共用）。
+ * 在隔离上下文中安全地暴露有限 API 给渲染层（Dock / 启动动画 / 桌面层 / 设置面板共用）。
+ * 所有 IPC 通道名在此集中声明，渲染层无法直接触碰 Node 与 ipcRenderer。
  */
 
 const { contextBridge, ipcRenderer } = require('electron');
@@ -14,6 +15,8 @@ contextBridge.exposeInMainWorld('goose', {
   getSettings: () => ipcRenderer.invoke('get-settings'),
   setSettings: (patch) => ipcRenderer.invoke('set-settings', patch),
   launch: (target) => ipcRenderer.invoke('launch', target),
+  /** 智能激活：已在运行则前置窗口，否则启动。返回 { ok, activated, error? } */
+  activate: (pin) => ipcRenderer.invoke('activate', pin),
   getIcons: (pins) => ipcRenderer.invoke('get-icons', pins),
   getSysInfo: () => ipcRenderer.invoke('get-sys-info'),
   openExternal: (url) => ipcRenderer.send('open-external', url),
@@ -26,6 +29,26 @@ contextBridge.exposeInMainWorld('goose', {
   onRunningState: (cb) => ipcRenderer.on('running-state', (_e, flags) => cb(flags)),
   onSettingsChanged: (cb) => ipcRenderer.on('settings-changed', (_e, s) => cb(s)),
   onAutoHide: (cb) => ipcRenderer.on('dock-auto-hide', () => cb()),
+
+  // ---------- 未读角标 ----------
+  /** 主动拉取一次当前角标状态，返回 [{ id, active, count, label }] */
+  getBadges: () => ipcRenderer.invoke('get-badges'),
+  /** 订阅角标推送（主进程轮询后广播） */
+  onBadgeState: (cb) => ipcRenderer.on('badge-state', (_e, list) => cb(list)),
+
+  // ---------- 回收站 ----------
+  /** 返回 'empty' | 'full' */
+  getRecycleState: () => ipcRenderer.invoke('get-recycle-state'),
+
+  // ---------- 规则 ----------
+  openRulesDir: () => ipcRenderer.send('open-rules-dir'),
+  reloadRules: () => ipcRenderer.send('reload-rules'),
+  onRulesReloaded: (cb) => ipcRenderer.on('rules-reloaded', () => cb()),
+
+  // ---------- 设置面板 ----------
+  openSettings: () => ipcRenderer.send('open-settings'),
+  /** 恢复默认设置，返回默认值对象 */
+  restoreDefaults: () => ipcRenderer.invoke('restore-default-settings'),
 
   // ---------- 启动动画 ----------
   introReady: () => ipcRenderer.send('intro-ready'),

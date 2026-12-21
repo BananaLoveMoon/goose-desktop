@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "defaults": {
+    "suppressDuplicateLaunch": true,
+    "activateExisting": true,
+    "waitForWindowMs": 1500
+  },
+  "rules": [
+    {
+      "id": "weixin",
+      "processes": ["weixin", "wechat"],
+      "suppressDuplicateLaunch": true
+    },
+    {
+      "id": "qq",
+      "processes": ["qq", "qqnt"],
+      "suppressDuplicateLaunch": true
+    }
+  ]
+}
