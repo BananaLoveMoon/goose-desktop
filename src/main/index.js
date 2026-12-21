@@ -2,8 +2,13 @@
 
 /**
  * Goose Desktop (鸿毛桌面) - 主进程
- * 创建一个置顶、透明、可自动隐藏的 Dock 窗口。
- * 全部为原创实现，不包含任何第三方专有代码。
+ *
+ * 三窗口协同：
+ *   1. introWindow   全屏启动动画（原创鸿毛主题）
+ *   2. desktopWindow 全屏桌面层（原创壁纸 / 图标 / 小组件）
+ *   3. dockWindow    底部毛玻璃 Dock
+ *
+ * 全部为原创实现，不包含任何第三方专有代码或素材。
  */
 
 const { app, BrowserWindow, screen, ipcMain, Tray, Menu, nativeImage, shell } = require('electron');
@@ -12,22 +17,152 @@ const fs = require('fs');
 const store = require('./store');
 const launcher = require('./launcher');
 
+let introWindow = null;
+let desktopWindow = null;
 let dockWindow = null;
 let tray = null;
 let runningTimer = null;
 let hideTimer = null;
+let desktopRevealPending = false;
 
 const DEV = process.argv.includes('--dev');
+const PRELOAD = path.join(__dirname, 'preload.js');
+const renderer = (name) => path.join(__dirname, '..', 'renderer', name);
 
 function assetFile(name) {
   return path.join(__dirname, '..', 'assets', name);
 }
 
-// ---------- 创建 Dock 窗口 ----------
+function webPreferences() {
+  return {
+    preload: PRELOAD,
+    contextIsolation: true,
+    nodeIntegration: false
+  };
+}
+
+function primaryBounds() {
+  return screen.getPrimaryDisplay().bounds;
+}
+
+// ---------- 1. 启动动画窗口 ----------
+function createIntroWindow() {
+  if (introWindow && !introWindow.isDestroyed()) { introWindow.focus(); return; }
+  const { x, y, width, height } = primaryBounds();
+  introWindow = new BrowserWindow({
+    x, y, width, height,
+    frame: false,
+    transparent: false,
+    backgroundColor: '#070b16',
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    closable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    fullscreenable: false,
+    hasShadow: false,
+    webPreferences: webPreferences()
+  });
+  introWindow.setAlwaysOnTop(true, 'screen-saver');
+  introWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  introWindow.loadFile(renderer('intro.html'));
+  introWindow.on('closed', () => { introWindow = null; });
+  if (DEV) introWindow.webContents.once('did-finish-load', () => introWindow.webContents.openDevTools({ mode: 'detach' }));
+}
+
+// ---------- 2. 桌面层窗口 ----------
+function createDesktopWindow() {
+  if (desktopWindow && !desktopWindow.isDestroyed()) return desktopWindow;
+  const { x, y, width, height } = primaryBounds();
+  desktopWindow = new BrowserWindow({
+    x, y, width, height,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    closable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    fullscreenable: false,
+    hasShadow: false,
+    show: false,
+    webPreferences: webPreferences()
+  });
+  desktopWindow.setAlwaysOnTop(true, 'floating');
+  desktopWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+
+  desktopWindow.webContents.once('did-finish-load', () => {
+    if (desktopWindow.isDestroyed()) return;
+    if (!desktopWindow.isVisible()) desktopWindow.showInactive();
+    if (desktopRevealPending) {
+      desktopWindow.webContents.send('desktop-reveal');
+      desktopRevealPending = false;
+    }
+  });
+  desktopWindow.once('ready-to-show', () => {
+    if (!desktopWindow.isDestroyed() && !desktopWindow.isVisible()) desktopWindow.showInactive();
+  });
+  desktopWindow.loadFile(renderer('desktop.html'));
+  desktopWindow.on('closed', () => { desktopWindow = null; });
+  return desktopWindow;
+}
+
+/** 揭示桌面层（与启动动画淡出交叠，形成无缝过渡） */
+function revealDesktop() {
+  if (!desktopWindow || desktopWindow.isDestroyed()) createDesktopWindow();
+  if (!desktopWindow.isVisible()) desktopWindow.showInactive();
+  if (!desktopWindow.webContents.isLoading()) {
+    desktopWindow.webContents.send('desktop-reveal');
+    desktopRevealPending = false;
+  } else {
+    desktopRevealPending = true;
+  }
+}
+
+function finishIntro() {
+  if (introWindow && !introWindow.isDestroyed()) introWindow.destroy();
+  introWindow = null;
+  revealDesktop();
+  if (!dockWindow || dockWindow.isDestroyed()) createDockWindow();
+  startRunningMonitor();
+}
+
+function replayIntro() {
+  clearInterval(runningTimer);
+  if (dockWindow && !dockWindow.isDestroyed()) dockWindow.destroy();
+  dockWindow = null;
+  if (desktopWindow && !desktopWindow.isDestroyed()) desktopWindow.destroy();
+  desktopWindow = null;
+  desktopRevealPending = false;
+  createIntroWindow();
+}
+
+function setDesktopVisible(visible) {
+  if (visible) {
+    if (!desktopWindow || desktopWindow.isDestroyed()) createDesktopWindow();
+    revealDesktop();
+  } else if (desktopWindow && !desktopWindow.isDestroyed()) {
+    desktopWindow.hide();
+  }
+  if (dockWindow && !dockWindow.isDestroyed()) {
+    visible ? dockWindow.show() : dockWindow.hide();
+  }
+}
+
+function toggleDesktop() {
+  const visible = desktopWindow && !desktopWindow.isDestroyed() && desktopWindow.isVisible();
+  setDesktopVisible(!visible);
+}
+
+// ---------- 3. Dock 窗口 ----------
 function createDockWindow() {
   const settings = store.getSettings();
   const display = screen.getPrimaryDisplay();
-  const { width: sw, height: sh } = display.workAreaSize;
+  const { width: sw } = display.workAreaSize;
   const { x: wx, y: wy, width: ww, height: wh } = display.workArea;
 
   const dockH = settings.dockHeight;
@@ -57,24 +192,16 @@ function createDockWindow() {
     alwaysOnTop: true,
     fullscreenable: false,
     hasShadow: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false
-    }
+    webPreferences: webPreferences()
   });
 
-  // 置于最上层（screen-saver 级别，强于普通窗口）
   dockWindow.setAlwaysOnTop(true, 'screen-saver');
   dockWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-
-  dockWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-
+  dockWindow.loadFile(renderer('index.html'));
   dockWindow.on('closed', () => { dockWindow = null; });
 
-  if (DEV) dockWindow.webContents.openDevTools({ mode: 'detach' });
+  if (DEV) dockWindow.webContents.once('did-finish-load', () => dockWindow.webContents.openDevTools({ mode: 'detach' }));
 
-  // 鼠标离开 Dock 时自动隐藏
   dockWindow.on('blur', () => {
     if (settings.autoHide) scheduleHide();
   });
@@ -135,7 +262,6 @@ function registerIpc() {
     }
   });
   ipcMain.handle('get-icons', async (_e, pins) => {
-    // 用 Electron 内置 API 提取文件图标，生成 dataURL 传给渲染层
     const result = [];
     for (const pin of pins) {
       let dataUrl = pin.icon || '';
@@ -149,17 +275,31 @@ function registerIpc() {
     }
     return result;
   });
+  ipcMain.handle('get-sys-info', () => ({
+    platform: process.platform === 'win32' ? 'Windows' : process.platform,
+    arch: process.arch,
+    runtime: 'Electron ' + process.versions.electron
+  }));
+
   ipcMain.on('open-external', (_e, url) => shell.openExternal(url));
   ipcMain.on('cancel-hide', () => cancelHide());
   ipcMain.on('schedule-hide', () => scheduleHide());
   ipcMain.on('quit-app', () => app.quit());
   ipcMain.on('open-config-dir', () => shell.openPath(app.getPath('userData')));
+
+  // 启动动画时间轴
+  ipcMain.on('intro-ready', () => { createDesktopWindow(); });
+  ipcMain.on('intro-reveal', () => { revealDesktop(); });
+  ipcMain.on('intro-finished', () => { finishIntro(); });
+
+  // 桌面层控制
+  ipcMain.on('hide-desktop', () => setDesktopVisible(false));
+  ipcMain.on('replay-intro', () => replayIntro());
 }
 
 function applySettings(settings) {
   if (!dockWindow || dockWindow.isDestroyed()) return;
   dockWindow.webContents.send('settings-changed', settings);
-  // 位置变化时重建窗口
   const display = screen.getPrimaryDisplay();
   const { width: ww, height: wh, x: wx, y: wy } = display.workArea;
   const winW = dockWindow.getBounds().width;
@@ -176,12 +316,14 @@ function createTray() {
     tray = new Tray(icon);
     tray.setToolTip('Goose Desktop · 鸿毛桌面');
     const menu = Menu.buildFromTemplate([
-      { label: '显示 / 隐藏 Dock', click: () => {
-        if (!dockWindow) return;
-        dockWindow.isVisible() ? dockWindow.hide() : dockWindow.show();
-      }},
+      { label: '显示 / 隐藏鸿毛桌面', click: () => toggleDesktop() },
+      { label: '重播启动动画', click: () => replayIntro() },
+      { type: 'separator' },
       { label: '打开配置目录', click: () => shell.openPath(app.getPath('userData')) },
-      { label: '重载 Dock', click: () => { if (dockWindow) dockWindow.reload(); } },
+      { label: '重载桌面与 Dock', click: () => {
+        if (desktopWindow && !desktopWindow.isDestroyed()) desktopWindow.reload();
+        if (dockWindow && !dockWindow.isDestroyed()) dockWindow.reload();
+      }},
       { type: 'separator' },
       { label: '退出 Goose Desktop', click: () => app.quit() }
     ]);
@@ -195,17 +337,16 @@ function createTray() {
 app.whenReady().then(() => {
   app.setAppUserModelId('com.goosedesktop.app');
   registerIpc();
-  createDockWindow();
   createTray();
-  startRunningMonitor();
+  createIntroWindow();   // 双击 exe 先看到全屏启动动画
 });
 
 app.on('window-all-closed', () => {
-  // Dock 是常驻应用，关闭窗口不退出
+  // 常驻应用，关闭窗口不退出
 });
 
 app.on('activate', () => {
-  if (!dockWindow) createDockWindow();
+  if (!introWindow && !desktopWindow && !dockWindow) createIntroWindow();
 });
 
 app.on('before-quit', () => {

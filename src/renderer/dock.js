@@ -45,6 +45,10 @@ async function init() {
 
   // 默认示例：如果没有固定项，给几个内置示例（不会自动添加，仅提示）
   if (!pins.length) showEmptyHint();
+
+  // 进入桌面时 Dock 从底部滑入
+  dockEl.classList.add('entering');
+  setTimeout(() => dockEl.classList.remove('entering'), 850);
 }
 
 function applySettingsToDom(s) {

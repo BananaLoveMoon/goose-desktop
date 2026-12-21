@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Goose Desktop</title>
+  <link rel="stylesheet" href="intro.css" />
+</head>
+<body>
+  <canvas id="feathers" aria-hidden="true"></canvas>
+  <div class="glow" aria-hidden="true"></div>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <main class="stage" id="stage">
+    <div class="emblem">
+      <svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <defs>
+          <linearGradient id="quill" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#fff8e6" />
+            <stop offset="52%" stop-color="#ffd98a" />
+            <stop offset="100%" stop-color="#8fb8ff" />
+          </linearGradient>
+          <linearGradient id="spine" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#ffffff" />
+            <stop offset="100%" stop-color="#9db9e8" />
+          </linearGradient>
+        </defs>
+        <path d="M92 18 C64 26 38 48 26 84 C24 91 25 98 29 104 C46 82 66 62 92 18 Z" fill="url(#quill)" />
+        <path d="M92 18 C70 44 48 72 29 104" fill="none" stroke="url(#spine)" stroke-width="2.4" stroke-linecap="round" />
+        <g stroke="rgba(255,255,255,.42)" stroke-width="1.1" stroke-linecap="round">
+          <path d="M80 30 L58 35" /><path d="M72 40 L50 45" /><path d="M64 50 L44 56" />
+          <path d="M56 60 L38 67" /><path d="M48 70 L33 77" /><path d="M40 80 L29 87" />
+          <path d="M84 26 L88 40" /><path d="M76 36 L80 50" /><path d="M68 46 L72 60" />
+          <path d="M60 56 L63 70" /><path d="M52 66 L54 80" />
+        </g>
+      </svg>
+    </div>
+
+    <h1 class="title">GOOSE DESKTOP</h1>
+    <p class="subtitle">鸿&nbsp;毛&nbsp;桌&nbsp;面</p>
+
+    <div class="progress"><div class="bar" id="bar"></div></div>
+    <p class="status" id="status">正在织就羽翼…</p>
+  </main>
+
+  <div class="skip" id="skip">点击任意处跳过</div>
+  <div class="copyright">Goose Desktop · 原创开源项目 · MIT</div>
+
+  <script src="intro.js"></script>
+</body>
+</html>

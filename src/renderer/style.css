@@ -53,6 +53,13 @@ html, body {
   opacity: 1;
 }
 
+/* 进入桌面时从底部滑入 */
+.dock.entering { animation: dockEnter 0.8s cubic-bezier(.16,.9,.3,1) both; }
+@keyframes dockEnter {
+  from { transform: translateY(110%); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
 /* 自动隐藏 */
 .dock.hidden {
   transform: translateY(calc(100% + 8px));

@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>鸿毛桌面</title>
+  <link rel="stylesheet" href="desktop.css" />
+</head>
+<body class="pre-reveal" id="body">
+
+  <div id="wallpaper" aria-hidden="true">
+    <div class="aurora a1"></div>
+    <div class="aurora a2"></div>
+    <div class="aurora a3"></div>
+    <div class="grid"></div>
+    <canvas id="drift"></canvas>
+    <div class="shade"></div>
+  </div>
+
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 120 120" aria-hidden="true">
+        <path d="M92 18 C64 26 38 48 26 84 C24 91 25 98 29 104 C46 82 66 62 92 18 Z" fill="#ffd98a" />
+        <path d="M92 18 C70 44 48 72 29 104" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" />
+      </svg>
+      <span>鸿毛桌面</span>
+      <small>GOOSE DESKTOP</small>
+    </div>
+    <div class="top-center">
+      <span id="clock">--:--</span>
+      <span class="sep"></span>
+      <span id="date">----</span>
+    </div>
+    <div class="top-right">
+      <span class="badge">原创开源 · MIT</span>
+      <button id="backBtn" title="返回 Windows 桌面">返回 Windows</button>
+    </div>
+  </header>
+
+  <section class="icon-grid" id="iconGrid" aria-label="桌面图标"></section>
+
+  <aside class="widgets" id="widgets">
+    <div class="card clock-card">
+      <div class="card-label">此刻</div>
+      <div class="big-time" id="bigTime">--:--</div>
+      <div class="big-date" id="bigDate">----</div>
+      <div class="greet" id="greet">你好，欢迎回来</div>
+    </div>
+
+    <div class="card quick-card">
+      <div class="card-label">快速启动</div>
+      <div class="quick-list" id="quickList"></div>
+    </div>
+
+    <div class="card sys-card">
+      <div class="card-label">关于这台桌面</div>
+      <div class="sys-logo">GOOSE<span>DESKTOP</span></div>
+      <div class="sys-row"><span>平台</span><b id="sysPlatform">-</b></div>
+      <div class="sys-row"><span>架构</span><b id="sysArch">-</b></div>
+      <div class="sys-row"><span>运行时</span><b id="sysRuntime">-</b></div>
+      <button class="ghost-btn" id="replayBtn">重播启动动画</button>
+    </div>
+  </aside>
+
+  <footer class="hint" id="hint">双击图标打开 · 右键桌面查看菜单 · Esc 返回 Windows 桌面</footer>
+
+  <div class="context-menu hidden" id="ctx">
+    <div class="menu-item" data-action="refresh">刷新桌面</div>
+    <div class="menu-item" data-action="replay">重播启动动画</div>
+    <div class="menu-item" data-action="config">打开配置目录</div>
+    <div class="menu-sep"></div>
+    <div class="menu-item" data-action="about">关于鸿毛桌面</div>
+    <div class="menu-item" data-action="back">返回 Windows 桌面</div>
+    <div class="menu-item danger" data-action="quit">退出 Goose Desktop</div>
+  </div>
+
+  <div class="modal hidden" id="aboutModal">
+    <div class="modal-card">
+      <div class="modal-logo">GOOSE DESKTOP</div>
+      <h2>鸿毛桌面</h2>
+      <p>一个从零编写、完全原创的开源桌面体验。<br />不包含任何商业桌面软件的代码、图标或动画素材。</p>
+      <p class="modal-meta">MIT License · © 2026 Miles Liu (刘铭)</p>
+      <button class="ghost-btn" id="aboutClose">知道了</button>
+    </div>
+  </div>
+
+  <script src="desktop.js"></script>
+</body>
+</html>

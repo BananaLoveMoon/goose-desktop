@@ -1,0 +1,258 @@
+'use strict';
+
+/**
+ * desktop.js - 原创桌面层交互
+ * 壁纸粒子、时钟、桌面图标（双击启动）、小组件、右键菜单、进入/退出动画。
+ * 全部代码与视觉资源均为原创，不引用任何商业桌面软件素材。
+ */
+
+const api = window.goose;
+const $ = (s) => document.querySelector(s);
+
+const body = $('#body');
+const iconGrid = $('#iconGrid');
+const quickList = $('#quickList');
+const ctx = $('#ctx');
+const aboutModal = $('#aboutModal');
+
+let pins = [];
+let icons = [];
+let items = [];
+let leaving = false;
+
+// ---------- 原创内置图标 ----------
+function svgIcon(kind) {
+  const base = (inner) => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#dce8ff"/><stop offset="100%" stop-color="#8ea9dd"/>
+    </linearGradient></defs>${inner}</svg>`;
+  const shapes = {
+    pc: '<rect x="7" y="9" width="50" height="34" rx="4" fill="url(#g)"/><rect x="12" y="14" width="40" height="24" rx="2" fill="#26365c"/><path d="M24 48h16l3 7H21z" fill="#a9c0ea"/>',
+    folder: '<path d="M7 18a4 4 0 0 1 4-4h14l5 6h23a4 4 0 0 1 4 4v24a4 4 0 0 1-4 4H11a4 4 0 0 1-4-4z" fill="url(#g)"/><path d="M7 26h50v22a4 4 0 0 1-4 4H11a4 4 0 0 1-4-4z" fill="#ffd98a"/>',
+    bin: '<rect x="16" y="16" width="32" height="40" rx="4" fill="url(#g)"/><path d="M13 15h38v5H13z" fill="#dce8ff"/><path d="M26 25v22M32 25v22M38 25v22" stroke="#26365c" stroke-width="2.4" stroke-linecap="round"/>',
+    net: '<circle cx="32" cy="32" r="23" fill="url(#g)"/><path d="M9 32h46M32 9c9 8 9 38 0 46M32 9c-9 8-9 38 0 46" fill="none" stroke="#26365c" stroke-width="2"/>' 
+  };
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(base(shapes[kind] || shapes.folder));
+}
+
+function fallbackIcon(name) {
+  const letter = (name || '?').trim().charAt(0).toUpperCase();
+  let h = 0;
+  for (let i = 0; i < (name || '').length; i++) h = (h << 5) - h + name.charCodeAt(i) | 0;
+  const hue = Math.abs(h) % 360;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="14" fill="hsl(${hue},48%,52%)"/><text x="32" y="44" font-size="32" font-family="Segoe UI" fill="white" text-anchor="middle">${letter}</text></svg>`
+  );
+}
+
+const BUILTINS = [
+  { name: '此电脑', path: 'shell:MyComputerFolder', icon: svgIcon('pc'), builtin: true },
+  { name: '文档', path: 'shell:Personal', icon: svgIcon('folder'), builtin: true },
+  { name: '回收站', path: 'shell:RecycleBinFolder', icon: svgIcon('bin'), builtin: true },
+  { name: '网络', path: 'shell:NetworkPlacesFolder', icon: svgIcon('net'), builtin: true }
+];
+
+// ---------- 时钟 ----------
+const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+function updateClock() {
+  const d = new Date();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  const dateStr = `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  const weekStr = WEEK[d.getDay()];
+  $('#clock').textContent = `${hh}:${mm}`;
+  $('#date').textContent = `${dateStr} · ${weekStr}`;
+  $('#bigTime').textContent = `${hh}:${mm}`;
+  $('#bigDate').textContent = `${dateStr} · ${weekStr}`;
+  const h = d.getHours();
+  $('#greet').textContent = h < 6 ? '夜深了，注意休息' : h < 11 ? '早上好，开始新的一天' : h < 14 ? '中午好，稍作休整' : h < 18 ? '下午好，继续前行' : h < 23 ? '晚上好，辛苦了' : '夜深了，注意休息';
+}
+
+// ---------- 桌面图标 ----------
+function renderIcons() {
+  iconGrid.innerHTML = '';
+  items.forEach((item, i) => {
+    const el = document.createElement('div');
+    el.className = 'icon';
+    el.style.animationDelay = (0.25 + i * 0.045) + 's';
+    el.dataset.index = String(i);
+    const img = document.createElement('img');
+    img.src = icons[i] || item.icon || fallbackIcon(item.name);
+    img.alt = '';
+    const label = document.createElement('span');
+    label.textContent = item.name || '未命名';
+    el.appendChild(img);
+    el.appendChild(label);
+
+    el.addEventListener('click', () => {
+      document.querySelectorAll('.icon.selected').forEach(n => n.classList.remove('selected'));
+      el.classList.add('selected');
+    });
+    el.addEventListener('dblclick', () => launchItem(i));
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showMenu(e.clientX, e.clientY);
+    });
+    iconGrid.appendChild(el);
+  });
+}
+
+function launchItem(i) {
+  const item = items[i];
+  if (!item) return;
+  const target = item.path || item.command || '';
+  if (target && api && api.launch) api.launch(target);
+}
+
+function renderQuick() {
+  if (!pins.length) {
+    quickList.innerHTML = '<div class="quick-empty">暂无固定程序。<br>运行 <b>npm run import:taskbar</b> 可从 Windows 任务栏导入。</div>';
+    return;
+  }
+  quickList.innerHTML = '';
+  pins.slice(0, 6).forEach((p, i) => {
+    const el = document.createElement('div');
+    el.className = 'quick-item';
+    const img = document.createElement('img');
+    // 内置项在前，pins 的图标从 icons 数组偏移后取
+    img.src = icons[BUILTINS.length + i] || fallbackIcon(p.name);
+    const span = document.createElement('span');
+    span.textContent = p.name || '未命名';
+    el.appendChild(img);
+    el.appendChild(span);
+    el.addEventListener('click', () => launchItem(BUILTINS.length + i));
+    quickList.appendChild(el);
+  });
+}
+
+// ---------- 右键菜单 ----------
+function showMenu(x, y) {
+  ctx.classList.remove('hidden');
+  ctx.style.left = Math.min(x, window.innerWidth - 210) + 'px';
+  ctx.style.top = Math.min(y, window.innerHeight - 240) + 'px';
+}
+function hideMenu() { ctx.classList.add('hidden'); }
+
+document.addEventListener('click', (e) => { if (!ctx.contains(e.target)) hideMenu(); });
+document.addEventListener('contextmenu', (e) => { e.preventDefault(); showMenu(e.clientX, e.clientY); });
+
+ctx.addEventListener('click', (e) => {
+  const mi = e.target.closest('.menu-item');
+  if (!mi) return;
+  hideMenu();
+  const action = mi.dataset.action;
+  if (action === 'refresh') { renderIcons(); renderQuick(); }
+  else if (action === 'replay' && api) api.replayIntro();
+  else if (action === 'config' && api) api.openConfigDir();
+  else if (action === 'about') aboutModal.classList.remove('hidden');
+  else if (action === 'back') goBack();
+  else if (action === 'quit' && api) api.quit();
+});
+
+$('#aboutClose').addEventListener('click', () => aboutModal.classList.add('hidden'));
+aboutModal.addEventListener('click', (e) => { if (e.target === aboutModal) aboutModal.classList.add('hidden'); });
+
+function goBack() {
+  if (leaving) return;
+  leaving = true;
+  body.classList.add('leaving');
+  setTimeout(() => { if (api && api.hideDesktop) api.hideDesktop(); }, 400);
+}
+
+$('#backBtn').addEventListener('click', goBack);
+$('#replayBtn').addEventListener('click', () => { if (api) api.replayIntro(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!aboutModal.classList.contains('hidden')) { aboutModal.classList.add('hidden'); return; }
+    if (!ctx.classList.contains('hidden')) { hideMenu(); return; }
+    goBack();
+  }
+});
+
+// ---------- 壁纸飘羽 ----------
+function initDrift() {
+  const canvas = $('#drift');
+  const c = canvas.getContext('2d');
+  let W = 0, H = 0, ps = [];
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W; canvas.height = H;
+  }
+  function make() {
+    ps = Array.from({ length: 18 }, (_, i) => ({
+      x: Math.random() * W,
+      y: Math.random() * H,
+      size: 7 + Math.random() * 12,
+      a: 0.05 + Math.random() * 0.12,
+      angle: Math.random() * Math.PI * 2,
+      spin: (Math.random() - 0.5) * 0.006,
+      fall: 0.12 + Math.random() * 0.3,
+      seed: Math.random() * 100,
+      color: i % 3 === 0 ? '#ffd98a' : '#dce8ff'
+    }));
+  }
+  function draw(p) {
+    c.save(); c.translate(p.x, p.y); c.rotate(p.angle); c.scale(p.size, p.size);
+    c.globalAlpha = p.a;
+    c.beginPath();
+    c.moveTo(0, -1);
+    c.bezierCurveTo(.58, -.62, .6, .36, 0, 1);
+    c.bezierCurveTo(-.6, .36, -.58, -.62, 0, -1);
+    c.closePath(); c.fillStyle = p.color; c.fill();
+    c.beginPath(); c.moveTo(0, -.92); c.lineTo(0, .94);
+    c.strokeStyle = 'rgba(255,255,255,.6)'; c.lineWidth = .035; c.stroke();
+    c.restore();
+  }
+  function loop(t) {
+    c.clearRect(0, 0, W, H);
+    for (const p of ps) {
+      p.y += p.fall; p.angle += p.spin;
+      p.x += Math.sin(t / 2600 + p.seed) * 0.22;
+      if (p.y > H + 30) { p.y = -30; p.x = Math.random() * W; }
+      draw(p);
+    }
+    requestAnimationFrame(loop);
+  }
+  resize(); make(); requestAnimationFrame(loop);
+  window.addEventListener('resize', () => { resize(); make(); });
+}
+
+// ---------- 初始化 ----------
+async function init() {
+  updateClock();
+  setInterval(updateClock, 1000);
+  initDrift();
+
+  try {
+    pins = (api && await api.getPins()) || [];
+  } catch (_) { pins = []; }
+  items = [...BUILTINS, ...pins];
+
+  try {
+    icons = (api && await api.getIcons(items)) || [];
+  } catch (_) { icons = []; }
+
+  renderIcons();
+  renderQuick();
+
+  try {
+    const info = api && await api.getSysInfo();
+    if (info) {
+      $('#sysPlatform').textContent = info.platform || '-';
+      $('#sysArch').textContent = info.arch || '-';
+      $('#sysRuntime').textContent = info.runtime || '-';
+    }
+  } catch (_) { /* 忽略 */ }
+
+  if (api && api.onDesktopReveal) {
+    api.onDesktopReveal(() => {
+      body.classList.remove('pre-reveal', 'leaving');
+      leaving = false;
+      body.classList.add('revealed');
+    });
+  }
+}
+
+init();

@@ -1,7 +1,7 @@
 {
   "name": "goose-desktop",
-  "version": "0.1.0",
-  "description": "Goose Desktop (鸿毛桌面) - a lightweight, open-source macOS-style dock for Windows",
+  "version": "0.2.0",
+  "description": "Goose Desktop (鸿毛桌面) - an original open-source desktop experience with intro animation, desktop layer and macOS-style dock",
   "main": "src/main/index.js",
   "author": "Miles Liu (刘铭)",
   "license": "MIT",
@@ -32,7 +32,7 @@
     "appId": "com.goosedesktop.app",
     "productName": "Goose Desktop",
     "win": {
-      "target": "nsis",
+      "target": ["portable", "nsis"],
       "icon": "src/assets/goose.ico"
     },
     "nsis": {
