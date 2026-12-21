@@ -86,7 +86,7 @@ function syncReadout(key, value) {
 
 // ---------- 绑定 ----------
 const RANGE_KEYS = ['dockHeight', 'iconSize', 'magnification', 'opacity', 'hideDelay', 'tooltipDelay'];
-const CHECK_KEYS = ['autoHide', 'showRunningIndicator', 'badgeEnabled', 'launchAtStartup'];
+const CHECK_KEYS = ['autoHide', 'showRunningIndicator', 'badgeEnabled', 'launchAtStartup', 'takeoverTaskbar', 'hideForeignTaskbar'];
 const SELECT_KEYS = ['position', 'theme', 'display'];
 const COLOR_KEYS = ['accentColor'];
 
@@ -205,7 +205,23 @@ async function init() {
   applyTheme(settings.theme || 'auto', settings.accentColor);
 
   const ver = $('version');
-  if (ver) ver.textContent = 'v0.3.0';
+  if (ver) ver.textContent = 'v0.4.1';
+
+  // 任务栏接管只在 Windows 提供；其它平台直接禁用该项，避免给出无效开关
+  if (api.getTaskbarStatus) {
+    try {
+      const st = await api.getTaskbarStatus();
+      const el = $('takeoverTaskbar');
+      if (el && st && !st.supported) {
+        el.checked = false;
+        el.disabled = true;
+        const row = el.closest('.row');
+        if (row) row.classList.add('disabled');
+        const hint = row ? row.querySelector('.hint') : null;
+        if (hint) hint.textContent = '当前平台不支持任务栏接管';
+      }
+    } catch (_) { /* 状态查询失败不影响其它设置项 */ }
+  }
 
   // 主进程广播设置变更（例如托盘或 Dock 菜单触发的修改）时只同步主题与强调色，
   // 不回填控件，避免打断用户正在拖动的滑块。

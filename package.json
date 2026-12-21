@@ -1,6 +1,6 @@
 {
   "name": "goose-desktop",
-  "version": "0.3.0",
+  "version": "0.4.2",
   "description": "Goose Desktop (鸿毛桌面) - an original open-source desktop experience with intro animation, desktop layer and macOS-style dock",
   "main": "src/main/index.js",
   "author": "Miles Liu (刘铭)",
@@ -22,8 +22,7 @@
     "dev": "electron . --dev",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
-    "lint:syntax": "node --check src/main/index.js && node --check src/main/rules.js && node --check src/main/icons.js && node --check src/main/winquery.js",
-    "import:taskbar": "powershell -ExecutionPolicy Bypass -File scripts/import-taskbar.ps1"
+    "lint:syntax": "node --check src/main/index.js && node --check src/main/rules.js && node --check src/main/icons.js && node --check src/main/winquery.js && node --check src/main/taskbar.js && node --check src/main/launcher.js"
   },
   "devDependencies": {
     "electron": "^28.2.3",
@@ -33,8 +32,10 @@
     "appId": "com.goosedesktop.app",
     "productName": "Goose Desktop",
     "win": {
-      "target": ["portable", "nsis"],
-      "icon": "src/assets/goose.ico"
+      "target": [
+        "portable",
+        "nsis"
+      ]
     },
     "nsis": {
       "oneClick": false,

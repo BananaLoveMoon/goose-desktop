@@ -6,7 +6,7 @@
  * 使用 Node 内置能力，不依赖任何第三方代码。
  */
 
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
@@ -18,6 +18,74 @@ let _cache = { at: 0, list: [] };
 let _inflight = null;
 
 /**
+ * 以分离进程方式发起一次系统调用。
+ *
+ * 关键点：windowsHide 必须显式为 false。
+ * Node/Electron 的 spawn 默认 windowsHide=true，会给子进程的 STARTUPINFO 打上
+ * STARTF_USESHOWWINDOW + SW_HIDE；被启动的 GUI 程序首次 ShowWindow 时会沿用这个
+ * 隐藏标志，于是窗口被创建出来却始终不可见 —— 表现为"双击图标没有任何反应"。
+ *
+ * @param {string} file 可执行文件
+ * @param {string[]} args 参数
+ */
+function spawnDetached(file, args) {
+  const child = spawn(file, args, {
+    windowsHide: false, detached: true, stdio: 'ignore'
+  });
+  child.on('error', (err) => console.error('[launcher] 启动失败:', file, err.message));
+  child.unref();
+  return true;
+}
+
+/**
+ * 优先用 Electron 的 shell.openPath（主进程内直接调用 ShellExecuteEx）。
+ * 相比拉起子进程，它不创建控制台窗口、不继承 SW_HIDE 标志，是 Windows 上
+ * 打开文件 / 文件夹 / shell: 虚拟文件夹最稳妥的路径。
+ * 纯 Node 环境（单元测试、脚本）下 require('electron') 不可用，返回 null 由调用方回退。
+ *
+ * @param {string} target
+ * @returns {Promise<boolean|null>} true=成功，false=失败可回退，null=不可用
+ */
+async function tryShellOpen(target) {
+  try {
+    // eslint-disable-next-line global-require
+    const { shell } = require('electron');
+    if (!shell || typeof shell.openPath !== 'function') return null;
+    const message = await shell.openPath(target);
+    if (!message) return true;
+    console.warn('[launcher] shell.openPath 未成功，回退系统命令:', target, message);
+    return false;
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * 在 Windows 上打开一个目标。
+ *
+ * 注意：explorer.exe 把请求转交给已运行的资源管理器实例后会立刻返回，
+ * 且退出码常常非 0（尤其打开 shell: 虚拟文件夹时）。因此不能用退出码判断成败，
+ * 这里只保证"请求已发出"。
+ *
+ * @param {string} target 路径 / shell: 项 / 协议
+ * @returns {Promise<boolean>} 是否成功发起
+ */
+async function launchWindows(target) {
+  const opened = await tryShellOpen(target);
+  if (opened) return true;
+
+  const isProtocol = /^[a-z][a-z0-9+.-]*:\/\//i.test(target) && !/^file:\/\//i.test(target);
+  if (isProtocol) {
+    // http(s) 等协议：rundll32 走系统 URL 处理程序，且本身是 GUI 子系统程序，不会闪控制台
+    return spawnDetached('rundll32.exe', ['url.dll,FileProtocolHandler', target]);
+  }
+
+  // 普通文件 / 文件夹 / .lnk / .exe / shell: 虚拟文件夹统一交给资源管理器，
+  // 由 shell 解析关联与快捷方式；explorer 是 GUI 进程，不产生控制台窗口。
+  return spawnDetached('explorer.exe', [target]);
+}
+
+/**
  * 启动一个程序。支持 .lnk / .exe / 普通文件 / UWP 协议。
  * @param {string} target 目标路径或命令
  */
@@ -26,11 +94,7 @@ function launch(target) {
     if (!target) return reject(new Error('空目标'));
 
     if (IS_WIN) {
-      // Windows: 用 explorer.exe 启动，能正确处理 .lnk 和关联文件
-      execFile('explorer.exe', [target], { windowsHide: true }, (err) => {
-        if (err) return reject(err);
-        resolve(true);
-      });
+      launchWindows(target).then(resolve, reject);
     } else if (process.platform === 'darwin') {
       execFile('open', [target], (err) => err ? reject(err) : resolve(true));
     } else {

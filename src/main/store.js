@@ -57,7 +57,17 @@ const DEFAULT_SETTINGS = {
   smartActivate: true,     // 智能激活：已在运行则前置窗口而非重复启动
   dockWidth: 0,            // Dock 宽度(px)，0 表示自动
   accentColor: '#7fb2ff',  // 强调色（角标、选中态）
-  display: 'primary'       // primary | all —— Dock 在多显示器上的投放策略
+  display: 'primary',      // primary | all —— Dock 在多显示器上的投放策略
+
+  // ---------- v0.4.0 新增 ----------
+  // 是否接管系统任务栏（隐藏原生任务栏，由 Dock 取而代之）。
+  // 关闭后原生任务栏保持原样，Dock 仍会显示在工作区之上。
+  takeoverTaskbar: true,
+  // 接管时是否一并隐藏"第三方任务栏替换程序"的窗口。
+  // 厂商预装的桌面美化组件会自绘一条伪装成 Windows 任务栏的置顶窗，层级高于普通置顶窗口，
+  // Dock 会被它压在下面。只做 ShowWindow 隐藏，不结束进程、不改注册表，
+  // 关闭接管或退出应用时按原状恢复显示。
+  hideForeignTaskbar: true
 };
 
 function readJson(file, fallback) {
@@ -83,9 +93,30 @@ function writeJson(file, data) {
 }
 
 // ---------- 固定项 ----------
+/**
+ * 首次启动的默认固定项（v0.4.2 新增）。
+ * 没有默认项时 Dock 会是空的，用户看不到任何可点的图标，容易误判成"程序没跑起来"。
+ * 这里只放 Windows 自带且路径稳定的 shell 项，不猜测用户装了哪些软件。
+ */
+const DEFAULT_PINS = [
+  { id: 'builtin-pc', name: '此电脑', path: 'shell:MyComputerFolder', matchProcess: 'explorer' },
+  { id: 'builtin-docs', name: '文档', path: 'shell:Personal', matchProcess: 'explorer' },
+  { id: 'builtin-bin', name: '回收站', path: 'shell:RecycleBinFolder', matchProcess: 'explorer' },
+  { id: 'builtin-notepad', name: '记事本', path: 'notepad.exe', matchProcess: 'notepad' },
+  { id: 'builtin-settings', name: '设置', path: 'ms-settings:', matchProcess: 'SystemSettings' }
+];
+
 function getPins() {
-  const pins = readJson(pinsPath(), []);
-  return Array.isArray(pins) ? pins : [];
+  const pins = readJson(pinsPath(), null);
+  if (Array.isArray(pins)) return pins;
+  // 首次启动（或文件损坏）：落盘一份默认固定项，之后用户改动以文件为准。
+  const seed = structuredClone(DEFAULT_PINS);
+  try {
+    writeJson(pinsPath(), seed);
+  } catch (err) {
+    console.error('[store] 写入默认固定项失败:', err.message);
+  }
+  return seed;
 }
 
 function setPins(pins) {

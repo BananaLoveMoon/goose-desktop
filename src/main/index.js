@@ -19,6 +19,7 @@ const launcher = require('./launcher');
 const icons = require('./icons');
 const winquery = require('./winquery');
 const rules = require('./rules');
+const taskbar = require('./taskbar');
 
 let introWindow = null;
 let desktopWindow = null;
@@ -30,6 +31,16 @@ let badgeTimer = null;
 let hideTimer = null;
 let desktopRevealPending = false;
 let lastBadges = [];
+let taskbarActive = false;   // 系统任务栏是否已被接管（隐藏）
+
+// ---------- 单实例 ----------
+// 常驻型桌面应用必须保证只有一个实例：否则用户再次双击桌面图标会拉起第二份进程，
+// 两份 Dock 互相覆盖，且退出时无法可靠恢复系统任务栏。
+// 拿不到锁时立即退出，并由已运行的实例把桌面层与 Dock 重新唤到前台。
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+}
 
 const DEV = process.argv.includes('--dev');
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -110,15 +121,16 @@ function createDesktopWindow() {
     maximizable: false,
     closable: false,
     skipTaskbar: true,
-    alwaysOnTop: true,
+    alwaysOnTop: false,
     fullscreenable: false,
     hasShadow: false,
     show: false,
     webPreferences: webPreferences()
   });
-  desktopWindow.setAlwaysOnTop(true, 'floating');
+  // 桌面层不置顶：它是"桌面的替代物"，必须待在普通窗口之下，
+  // 否则从桌面双击打开的资源管理器 / 浏览器会被这层全屏透明窗完全遮住，
+  // 用户看到的现象就是"双击图标没有任何反应"。
   desktopWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-
   desktopWindow.webContents.once('did-finish-load', () => {
     if (!desktopWindow || desktopWindow.isDestroyed()) return;
     if (!desktopWindow.isVisible()) desktopWindow.showInactive();
@@ -185,16 +197,80 @@ function toggleDesktop() {
   setDesktopVisible(!visible);
 }
 
+/**
+ * 让出前台：桌面层隐藏，但保留 Dock。
+ * 从桌面图标启动应用后调用 —— 应用窗口直接出现在用户眼前，而不是被桌面层挡住。
+ * Dock 是独立置顶小窗，不受影响，随时可以继续从 Dock 启动其它程序。
+ */
+function stashDesktop() {
+  if (desktopWindow && !desktopWindow.isDestroyed()) desktopWindow.hide();
+  if (!liveDocks().length) createAllDockWindows();
+  for (const win of liveDocks()) {
+    if (!win.isVisible()) win.showInactive();
+  }
+}
+
 // ---------- 3. Dock 窗口（支持多显示器） ----------
 /** 计算某个显示器上 Dock 的边界 */
 function dockBoundsFor(display, settings) {
-  const { x: wx, y: wy, width: ww, height: wh } = display.workArea;
+  // 接管系统任务栏后，workArea 仍是"扣除任务栏高度"后的区域（Windows 只在任务栏
+  // 真正隐藏并触发 APPBAR 状态变化时才会扩展工作区，时机不可靠），
+  // 因此接管期间直接使用整块显示器边界，保证 Dock 精确贴在屏幕底边。
+  const box = taskbarActive ? display.bounds : display.workArea;
+  const { x: wx, y: wy, width: ww, height: wh } = box;
   const dockH = Math.max(24, Number(settings.dockHeight) || 62);
   const wanted = Number(settings.dockWidth) > 0 ? Number(settings.dockWidth) : 1600;
   const winW = Math.min(ww, wanted);
   const winX = wx + Math.round((ww - winW) / 2);
   const winY = settings.position === 'top' ? wy : wy + wh - dockH;
   return { x: winX, y: winY, width: winW, height: dockH };
+}
+
+/** 接管状态变化后重排 Dock，使其贴靠正确的屏幕边缘 */
+function repositionDocks() {
+  const docks = liveDocks();
+  if (!docks.length) return;
+  const settings = store.getSettings();
+  const displays = settings.display === 'all' ? screen.getAllDisplays() : [screen.getPrimaryDisplay()];
+  docks.forEach((win, i) => {
+    const display = displays[i] || displays[0];
+    if (!display) return;
+    try { win.setBounds(dockBoundsFor(display, settings)); } catch (_) { /* 窗口可能正在销毁 */ }
+  });
+}
+
+/**
+ * 应用系统任务栏接管策略。
+ * 开启时隐藏原生任务栏并由 Dock 取而代之；关闭时原样恢复。
+ * 任何失败都只记录日志，不影响 Dock 与桌面层正常工作。
+ */
+async function applyTaskbarTakeover(settings) {
+  if (!taskbar.IS_WIN) return { active: false, reason: 'unsupported-platform' };
+  const want = settings.takeoverTaskbar !== false;
+
+  if (want && !taskbarActive) {
+    try {
+      const res = await taskbar.start({ hideForeign: settings.hideForeignTaskbar === true });
+      taskbarActive = !!res.ok;
+      if (taskbarActive) {
+        console.log('[taskbar] 已接管系统任务栏，原始状态 =', res.originState,
+          '第三方任务栏一并隐藏 =', settings.hideForeignTaskbar === true);
+        repositionDocks();
+      }
+    } catch (err) {
+      taskbarActive = false;
+      console.error('[taskbar] 接管失败:', err.message);
+    }
+  } else if (!want && taskbarActive) {
+    try {
+      await taskbar.stop({ restore: true });
+    } catch (err) {
+      console.error('[taskbar] 恢复失败:', err.message);
+    }
+    taskbarActive = false;
+    repositionDocks();
+  }
+  return { active: taskbarActive };
 }
 
 /** 创建单个显示器上的 Dock 窗口 */
@@ -482,6 +558,21 @@ function registerIpc() {
     if (prev.iconCacheEnabled !== next.iconCacheEnabled && !next.iconCacheEnabled) {
       icons.clearCache();
     }
+    // 任务栏接管开关变化：立即生效，不需要重启应用
+    if (prev.takeoverTaskbar !== next.takeoverTaskbar) {
+      applyTaskbarTakeover(next).catch((err) => console.error('[taskbar] 切换接管失败:', err.message));
+    } else if (prev.hideForeignTaskbar !== next.hideForeignTaskbar && next.takeoverTaskbar !== false) {
+      // 第三方任务栏隐藏策略变化：先撤掉当前接管再按新策略重来，保证"隐藏/恢复"成对生效
+      (async () => {
+        try {
+          if (taskbarActive) await taskbar.stop({ restore: true });
+          taskbarActive = false;
+          await applyTaskbarTakeover(next);
+        } catch (err) {
+          console.error('[taskbar] 重设第三方任务栏策略失败:', err.message);
+        }
+      })();
+    }
     applySettings(next);
     return next;
   });
@@ -490,14 +581,34 @@ function registerIpc() {
     const defaults = store.restoreDefaults();
     applySettings(defaults);
     restartBadgeTimer();
+    applyTaskbarTakeover(defaults).catch((err) => console.error('[taskbar] 恢复默认接管失败:', err.message));
     return defaults;
+  });
+
+  // 系统任务栏接管状态
+  ipcMain.handle('get-taskbar-status', () => ({
+    ...taskbar.status(),
+    takeover: store.getSettings().takeoverTaskbar !== false,
+    active: taskbarActive
+  }));
+
+  ipcMain.handle('set-taskbar-takeover', async (_e, enabled) => {
+    const next = store.updateSettings({ takeoverTaskbar: !!enabled });
+    await applyTaskbarTakeover(next);
+    return {
+      ...taskbar.status(),
+      takeover: !!enabled,
+      active: taskbarActive
+    };
   });
 
   ipcMain.handle('launch', async (_e, target) => {
     try {
       await launcher.launch(target);
+      console.log('[launch] ok:', target);
       return { ok: true };
     } catch (err) {
+      console.error('[launch] failed:', target, err && err.message);
       return { ok: false, error: err.message };
     }
   });
@@ -580,6 +691,7 @@ function registerIpc() {
 
   // 桌面层控制
   ipcMain.on('hide-desktop', () => setDesktopVisible(false));
+  ipcMain.on('stash-desktop', () => stashDesktop());
   ipcMain.on('replay-intro', () => replayIntro());
 }
 
@@ -614,45 +726,76 @@ function applySettings(settings) {
 }
 
 // ---------- 托盘 ----------
+/** 构建托盘菜单（每次重建，保证复选框状态与配置一致） */
+function buildTrayMenu() {
+  const settings = store.getSettings();
+  return Menu.buildFromTemplate([
+    {
+      label: '接管系统任务栏',
+      type: 'checkbox',
+      checked: settings.takeoverTaskbar !== false,
+      enabled: taskbar.IS_WIN,
+      click: (item) => {
+        store.updateSettings({ takeoverTaskbar: item.checked });
+        const next = store.getSettings();
+        applyTaskbarTakeover(next)
+          .then(() => {
+            sendTo(settingsWindow, 'settings-changed', next);
+            broadcastDocks('settings-changed', next);
+            refreshTrayMenu();
+          })
+          .catch((err) => console.error('[taskbar] 托盘切换失败:', err.message));
+      }
+    },
+    { type: 'separator' },
+    { label: '显示 / 隐藏鸿毛桌面', click: () => toggleDesktop() },
+    { label: '重播启动动画', click: () => replayIntro() },
+    { label: '设置…', click: () => openSettingsWindow() },
+    { type: 'separator' },
+    { label: '打开规则目录', click: () => {
+      try { shell.openPath(store.rulesDir()); } catch (err) { console.error('[rules] 打开规则目录失败:', err.message); }
+    }},
+    { label: '重载规则', click: () => {
+      rules.reloadRules();
+      winquery.clearCache();
+      refreshRunning();
+      restartBadgeTimer();
+      broadcastDocks('rules-reloaded', null);
+      sendTo(desktopWindow, 'rules-reloaded', null);
+      sendTo(settingsWindow, 'rules-reloaded', null);
+    }},
+    { label: '打开配置目录', click: () => shell.openPath(app.getPath('userData')) },
+    { label: '重载桌面与 Dock', click: () => {
+      if (desktopWindow && !desktopWindow.isDestroyed()) desktopWindow.reload();
+      for (const win of liveDocks()) win.reload();
+    }},
+    { type: 'separator' },
+    { label: '退出 Goose Desktop', click: () => app.quit() }
+  ]);
+}
+
+/** 重建并应用托盘菜单 */
+function refreshTrayMenu() {
+  if (!tray) return;
+  try { tray.setContextMenu(buildTrayMenu()); } catch (err) { console.error('[tray] 刷新菜单失败:', err.message); }
+}
+
 function createTray() {
   try {
     let icon = nativeImage.createFromPath(assetFile('goose.png'));
     if (icon.isEmpty()) icon = nativeImage.createEmpty();
     tray = new Tray(icon);
     tray.setToolTip('Goose Desktop · 鸿毛桌面');
-    const menu = Menu.buildFromTemplate([
-      { label: '显示 / 隐藏鸿毛桌面', click: () => toggleDesktop() },
-      { label: '重播启动动画', click: () => replayIntro() },
-      { label: '设置…', click: () => openSettingsWindow() },
-      { type: 'separator' },
-      { label: '打开规则目录', click: () => {
-        try { shell.openPath(store.rulesDir()); } catch (err) { console.error('[rules] 打开规则目录失败:', err.message); }
-      }},
-      { label: '重载规则', click: () => {
-        rules.reloadRules();
-        winquery.clearCache();
-        refreshRunning();
-        restartBadgeTimer();
-        broadcastDocks('rules-reloaded', null);
-        sendTo(desktopWindow, 'rules-reloaded', null);
-        sendTo(settingsWindow, 'rules-reloaded', null);
-      }},
-      { label: '打开配置目录', click: () => shell.openPath(app.getPath('userData')) },
-      { label: '重载桌面与 Dock', click: () => {
-        if (desktopWindow && !desktopWindow.isDestroyed()) desktopWindow.reload();
-        for (const win of liveDocks()) win.reload();
-      }},
-      { type: 'separator' },
-      { label: '退出 Goose Desktop', click: () => app.quit() }
-    ]);
-    tray.setContextMenu(menu);
+    tray.setContextMenu(buildTrayMenu());
   } catch (err) {
     console.error('[tray] 创建托盘失败:', err.message);
   }
 }
 
 // ---------- 应用生命周期 ----------
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (!hasSingleInstanceLock) return;   // 第二实例已在顶部 quit，这里不再重复建窗
+
   app.setAppUserModelId('com.goosedesktop.app');
 
   // 规则模板落地（只补缺失文件，不覆盖用户已修改内容）
@@ -660,6 +803,14 @@ app.whenReady().then(() => {
 
   registerIpc();
   createTray();
+
+  // 先接管系统任务栏，再创建任何窗口：
+  // 顺序颠倒会让原生任务栏在启动动画期间闪一下，接管后 Dock 也是一次性贴到正确位置。
+  try {
+    await applyTaskbarTakeover(store.getSettings());
+  } catch (err) {
+    console.error('[taskbar] 初始化接管失败:', err.message);
+  }
 
   // 开机自启与配置文件保持一致
   try {
@@ -681,6 +832,31 @@ app.on('window-all-closed', () => {
   // 常驻应用，关闭窗口不退出
 });
 
+/**
+ * 第二实例唤起：用户再次双击桌面图标 / 开始菜单项时，
+ * 把已运行实例的桌面层与 Dock 重新显示并置顶。
+ * 这解决了"桌面被隐藏后再双击图标没有任何反应"的问题。
+ */
+app.on('second-instance', () => {
+  if (introWindow && !introWindow.isDestroyed()) {
+    if (!introWindow.isVisible()) introWindow.show();
+    introWindow.focus();
+    return;
+  }
+  setDesktopVisible(true);
+  const docks = liveDocks();
+  for (const win of docks) {
+    try {
+      win.show();
+      win.moveTop();
+    } catch (_) { /* 窗口可能正在销毁 */ }
+  }
+  if (desktopWindow && !desktopWindow.isDestroyed()) {
+    try { desktopWindow.moveTop(); } catch (_) { /* ignore */ }
+  }
+  console.log('[instance] 已通过第二实例唤起鸿毛桌面');
+});
+
 app.on('activate', () => {
   if (!introWindow && !desktopWindow && !liveDocks().length) createIntroWindow();
 });
@@ -691,6 +867,13 @@ app.on('before-quit', () => {
   clearTimeout(hideTimer);
   runningTimer = null;
   badgeTimer = null;
+
+  // 退出前必须把系统任务栏还回去，否则用户会失去原生任务栏。
+  // 用独立进程执行恢复，避免主进程退出打断异步调用。
+  if (taskbarActive) {
+    try { taskbar.stopDetached(); } catch (err) { console.error('[taskbar] 退出恢复失败:', err.message); }
+    taskbarActive = false;
+  }
 });
 
 // 说明：显示器插拔 / 分辨率变化的事件监听已注册在 app.whenReady() 内，

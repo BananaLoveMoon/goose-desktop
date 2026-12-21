@@ -7,3 +7,5 @@ config/pins.json
 config/settings.json
 .vscode/
 *.local.json
+temp/
+temp_*.js

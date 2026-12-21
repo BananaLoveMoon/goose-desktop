@@ -19,6 +19,7 @@ let pins = [];
 let icons = [];
 let items = [];
 let leaving = false;
+let lastLaunchAt = 0;
 
 // ---------- 原创内置图标 ----------
 function svgIcon(kind) {
@@ -128,7 +129,15 @@ function launchItem(i) {
   const item = items[i];
   if (!item) return;
   const target = item.path || item.command || '';
-  if (target && api && api.launch) api.launch(target);
+  if (!target) return;
+  if (api && api.launch) api.launch(target);
+  // 启动后不再隐藏桌面层：桌面层本身不是置顶窗口，被新开的资源管理器 / 浏览器
+  // 自然盖住即可，关掉前台窗口后图标仍在原位。隐藏后再恢复会打断"桌面常驻"的观感。
+  const now = Date.now();
+  if (now - lastLaunchAt < 400) return;
+  lastLaunchAt = now;
+  body.classList.add('launching');
+  setTimeout(() => body.classList.remove('launching'), 420);
 }
 
 function renderQuick() {
@@ -191,10 +200,13 @@ function goBack() {
 $('#backBtn').addEventListener('click', goBack);
 $('#replayBtn').addEventListener('click', () => { if (api) api.replayIntro(); });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    if (!aboutModal.classList.contains('hidden')) { aboutModal.classList.add('hidden'); return; }
-    if (!ctx.classList.contains('hidden')) { hideMenu(); return; }
-    goBack();
+  if (e.key !== 'Escape') return;
+  if (!aboutModal.classList.contains('hidden')) { aboutModal.classList.add('hidden'); return; }
+  if (!ctx.classList.contains('hidden')) { hideMenu(); return; }
+  // Esc 不再隐藏整个桌面层：桌面一旦隐起来，用户只能靠托盘或再次双击图标找回，
+  // 很容易被误当成"程序没反应"。返回 Windows 桌面仍可通过右上角返回按钮与右键菜单触发。
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
   }
 });
 

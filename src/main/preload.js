@@ -50,6 +50,12 @@ contextBridge.exposeInMainWorld('goose', {
   /** 恢复默认设置，返回默认值对象 */
   restoreDefaults: () => ipcRenderer.invoke('restore-default-settings'),
 
+  // ---------- 系统任务栏接管 ----------
+  /** 查询接管状态：{ supported, active, takeover, originState, rounds, error } */
+  getTaskbarStatus: () => ipcRenderer.invoke('get-taskbar-status'),
+  /** 切换接管开关，立即生效，返回最新状态 */
+  setTaskbarTakeover: (enabled) => ipcRenderer.invoke('set-taskbar-takeover', enabled),
+
   // ---------- 启动动画 ----------
   introReady: () => ipcRenderer.send('intro-ready'),
   introReveal: () => ipcRenderer.send('intro-reveal'),
@@ -58,5 +64,6 @@ contextBridge.exposeInMainWorld('goose', {
   // ---------- 桌面层 ----------
   onDesktopReveal: (cb) => ipcRenderer.on('desktop-reveal', () => cb()),
   hideDesktop: () => ipcRenderer.send('hide-desktop'),
+  stashDesktop: () => ipcRenderer.send('stash-desktop'),
   replayIntro: () => ipcRenderer.send('replay-intro')
 });

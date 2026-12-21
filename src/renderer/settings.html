@@ -178,6 +178,28 @@
           <option value="all">所有显示器</option>
         </select>
       </div>
+
+      <div class="row">
+        <label for="takeoverTaskbar">
+          <span class="label">接管系统任务栏</span>
+          <span class="hint">隐藏 Windows 原生任务栏，由 Dock 独占屏幕底边；关闭后立即恢复原生任务栏</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="takeoverTaskbar" />
+          <span class="track"></span>
+        </label>
+      </div>
+
+      <div class="row">
+        <label for="hideForeignTaskbar">
+          <span class="label">同时隐藏第三方任务栏</span>
+          <span class="hint">部分厂商预装的桌面美化软件会自绘一条伪装成 Windows 任务栏的置顶窗，层级高于普通置顶窗口，会把 Dock 压在下面。开启后接管期间连同它的窗口一并隐藏，关闭接管或退出应用时原样恢复</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="hideForeignTaskbar" />
+          <span class="track"></span>
+        </label>
+      </div>
     </section>
 
     <!-- ---------- 启动 ---------- -->
