@@ -333,7 +333,7 @@ function repositionDocks() {
  */
 async function applyTaskbarTakeover(settings) {
   if (!taskbar.IS_WIN) return { active: false, reason: 'unsupported-platform' };
-  const want = settings.takeoverTaskbar !== false;
+  const want = settings.takeoverTaskbar === true;
 
   // 无论本次是否接管，启动都先做一次无条件自愈：上一次进程若被强杀，
   // Shell_TrayWnd 会一直停在隐藏状态，用户此后完全没有原生任务栏。
@@ -653,7 +653,7 @@ function registerIpc() {
     // 任务栏接管开关变化：立即生效，不需要重启应用
     if (prev.takeoverTaskbar !== next.takeoverTaskbar) {
       applyTaskbarTakeover(next).catch((err) => console.error('[taskbar] 切换接管失败:', err.message));
-    } else if (prev.hideForeignTaskbar !== next.hideForeignTaskbar && next.takeoverTaskbar !== false) {
+    } else if (prev.hideForeignTaskbar !== next.hideForeignTaskbar && next.takeoverTaskbar === true) {
       // 第三方任务栏隐藏策略变化：先撤掉当前接管再按新策略重来，保证"隐藏/恢复"成对生效
       (async () => {
         try {
@@ -680,7 +680,7 @@ function registerIpc() {
   // 系统任务栏接管状态
   ipcMain.handle('get-taskbar-status', () => ({
     ...taskbar.status(),
-    takeover: store.getSettings().takeoverTaskbar !== false,
+    takeover: store.getSettings().takeoverTaskbar === true,
     active: taskbarActive
   }));
 
@@ -825,7 +825,7 @@ function buildTrayMenu() {
     {
       label: '接管系统任务栏',
       type: 'checkbox',
-      checked: settings.takeoverTaskbar !== false,
+      checked: settings.takeoverTaskbar === true,
       enabled: taskbar.IS_WIN,
       click: (item) => {
         store.updateSettings({ takeoverTaskbar: item.checked });
