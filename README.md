@@ -130,7 +130,9 @@ npm run import:taskbar
   "smartActivate": true,
   "dockWidth": 0,
   "accentColor": "#7fb2ff",
-  "display": "primary"
+  "display": "primary",
+  "takeoverTaskbar": false,
+  "hideForeignTaskbar": false
 }
 ```
 
@@ -144,8 +146,36 @@ npm run import:taskbar
 | `dockWidth` | Dock 宽度，`0` 表示按图标自适应 |
 | `accentColor` | 强调色，用于角标与选中态 |
 | `display` | `primary` 仅主屏 Dock / `all` 每个显示器各一个 Dock |
+| `takeoverTaskbar` | 是否隐藏 Windows 原生任务栏交由 Dock 取代，**默认 `false`** |
+| `hideForeignTaskbar` | 接管时是否一并隐藏第三方任务栏替换程序的窗口 |
 
 以上设置都可以在图形界面里调：托盘菜单或右键菜单选择「设置…」即可，改动即时生效。
+
+## 系统任务栏接管与故障排查
+
+**默认不接管系统任务栏**（`takeoverTaskbar: false`）：Windows 原生任务栏始终可见，Dock 显示在工作区上方。想要更沉浸的"换一张桌面"效果，可在设置面板或托盘菜单手动开启接管——开启后守护循环会隐藏 `Shell_TrayWnd`，由 Dock 取而代之；关闭接管或退出应用时原样恢复。
+
+隐藏原生任务栏属于高风险操作：若进程被强杀、守护进程失效或恢复逻辑没跑完，用户会彻底失去 Windows 任务栏。因此本项目做了三层保险：
+
+1. 启动时无条件执行一次自愈（`healIfHidden`），把上次残留的隐藏状态拉回来；
+2. 退出时同步执行恢复（`restoreSync`），必要时再补一条分离进程兜底；
+3. 独立看门狗进程监视主进程，主进程意外消失时自动恢复任务栏。
+
+**如果任务栏仍然消失**（旧版本残留守护进程会每 800ms 重新隐藏任务栏），按下面顺序处理：
+
+```powershell
+# 1. 结束应用与残留守护
+taskkill /F /IM "Goose Desktop.exe"
+Get-CimInstance Win32_Process -Filter "name='powershell.exe'" |
+  Where-Object { $_.CommandLine -like '*EncodedCommand*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+# 2. 任务栏还没回来时，重启资源管理器主 shell（会重建 Shell_TrayWnd）
+taskkill /F /PID <explorer-shell-pid>
+explorer.exe
+```
+
+也可以只做一次"硬恢复"：对 `Shell_TrayWnd` 补上 `WS_VISIBLE` 样式位并 `SetWindowPos` 刷新——单纯 `ShowWindow(SW_SHOW)` 对 explorer 拥有的托盘窗口常常返回成功但窗口仍不可见，这正是早期版本恢复失败的原因。
 
 ## 规则配置
 

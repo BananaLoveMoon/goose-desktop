@@ -1,6 +1,6 @@
 {
   "name": "goose-desktop",
-  "version": "0.4.2",
+  "version": "0.4.8",
   "description": "Goose Desktop (鸿毛桌面) - an original open-source desktop experience with intro animation, desktop layer and macOS-style dock",
   "main": "src/main/index.js",
   "author": "Miles Liu (刘铭)",
@@ -35,7 +35,8 @@
       "target": [
         "portable",
         "nsis"
-      ]
+      ],
+      "icon": "src/assets/goose.ico"
     },
     "nsis": {
       "oneClick": false,
@@ -48,3 +49,4 @@
     ]
   }
 }
+

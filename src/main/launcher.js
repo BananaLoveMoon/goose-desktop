@@ -71,17 +71,27 @@ async function tryShellOpen(target) {
  * @returns {Promise<boolean>} 是否成功发起
  */
 async function launchWindows(target) {
-  const opened = await tryShellOpen(target);
-  if (opened) return true;
+  // Windows 虚拟文件夹（shell:MyComputerFolder / shell:RecycleBinFolder 等）必须
+  // 交给 explorer.exe 解析。实测 shell.openPath 对它们会返回空字符串（即"成功"），
+  // 但屏幕上什么也不会发生——桌面双击"此电脑""回收站"全部落空，这是双击失效的主要来源。
+  if (/^shell:/i.test(target)) {
+    return spawnDetached('explorer.exe', [target]);
+  }
 
-  const isProtocol = /^[a-z][a-z0-9+.-]*:\/\//i.test(target) && !/^file:\/\//i.test(target);
+  // ms-settings: / http(s): 等协议同样不能交给 shell.openPath（它对未注册为路径的
+  // 协议会静默返回成功）。用 rundll32 走系统 URL 处理程序，且不产生控制台窗口。
+  const isProtocol = /^[a-z][a-z0-9+.-]+:/i.test(target)
+    && !/^[a-z]:[\\/]/i.test(target)
+    && !/^file:\/\//i.test(target);
   if (isProtocol) {
-    // http(s) 等协议：rundll32 走系统 URL 处理程序，且本身是 GUI 子系统程序，不会闪控制台
     return spawnDetached('rundll32.exe', ['url.dll,FileProtocolHandler', target]);
   }
 
-  // 普通文件 / 文件夹 / .lnk / .exe / shell: 虚拟文件夹统一交给资源管理器，
-  // 由 shell 解析关联与快捷方式；explorer 是 GUI 进程，不产生控制台窗口。
+  const opened = await tryShellOpen(target);
+  if (opened) return true;
+
+  // 普通文件 / 文件夹 / .lnk / .exe 统一交给资源管理器，由 shell 解析关联与快捷方式；
+  // explorer 是 GUI 进程，不产生控制台窗口。
   return spawnDetached('explorer.exe', [target]);
 }
 

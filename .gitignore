@@ -9,3 +9,4 @@ config/settings.json
 *.local.json
 temp/
 temp_*.js
+probe_screen.js

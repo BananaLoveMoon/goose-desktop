@@ -104,7 +104,7 @@ function renderIcons() {
     el.style.animationDelay = (0.25 + i * 0.045) + 's';
     el.dataset.index = String(i);
     const img = document.createElement('img');
-    img.src = icons[i] || item.icon || fallbackIcon(item.name);
+    img.src = resolveIcon(icons[i]) || item.icon || fallbackIcon(item.name);
     img.alt = '';
     const label = document.createElement('span');
     label.textContent = item.name || '未命名';
@@ -146,17 +146,20 @@ function renderQuick() {
     return;
   }
   quickList.innerHTML = '';
-  pins.slice(0, 6).forEach((p, i) => {
+  pins.slice(0, 6).forEach((p) => {
+    // 去重后 pins 在 items 中的位置会前移，必须按对象引用回查真实索引，
+    // 否则快捷面板会拿到错位的图标、点击后启动错的程序。
+    const idx = items.indexOf(p);
+    if (idx < 0) return;
     const el = document.createElement('div');
     el.className = 'quick-item';
     const img = document.createElement('img');
-    // 内置项在前，pins 的图标从 icons 数组偏移后取
-    img.src = resolveIcon(icons[BUILTINS.length + i]) || fallbackIcon(p.name);
+    img.src = resolveIcon(icons[idx]) || fallbackIcon(p.name);
     const span = document.createElement('span');
     span.textContent = p.name || '未命名';
     el.appendChild(img);
     el.appendChild(span);
-    el.addEventListener('click', () => launchItem(BUILTINS.length + i));
+    el.addEventListener('click', () => launchItem(idx));
     quickList.appendChild(el);
   });
 }
@@ -283,7 +286,18 @@ async function init() {
   try {
     pins = (api && await api.getPins()) || [];
   } catch (_) { pins = []; }
-  items = [...BUILTINS, ...pins];
+  // 内置项与用户固定项会重合：默认固定项里同样有"此电脑 / 文档 / 回收站"，
+  // 直接拼接会让桌面上出现两个"此电脑"、两个"文档"（用户实测截图里的第一眼问题）。
+  // 按目标路径去重，内置项优先，保留下来的顺序不变。
+  const dedupeKey = (it) => String(it.path || it.command || it.name || '').toLowerCase();
+  const seenKey = new Set();
+  items = [];
+  for (const it of [...BUILTINS, ...pins]) {
+    const k = dedupeKey(it);
+    if (k && seenKey.has(k)) continue;
+    if (k) seenKey.add(k);
+    items.push(it);
+  }
 
   try {
     icons = (api && await api.getIcons(items)) || [];
@@ -308,6 +322,36 @@ async function init() {
       body.classList.add('revealed');
     });
   }
+
+  // 离场动画是会"停在那儿"的：leaveOut 用 forwards 把 body 的 opacity 停在 0 附近。
+  // 一旦桌面层被隐藏后又重新显示（切回桌面、托盘唤回），没有新的 reveal 事件时
+  // 这层就永远停在近乎全透明状态 —— 用户看到的就是"桌面一片空白、图标点不到"。
+  // 这里补一条自愈：窗口重新可见时无条件退出离场态。
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && leaving) {
+      leaving = false;
+      body.classList.remove('leaving');
+      body.classList.add('revealed');
+    }
+  });
+  window.addEventListener('focus', () => {
+    if (leaving) {
+      leaving = false;
+      body.classList.remove('leaving');
+      body.classList.add('revealed');
+    }
+  });
+  // 第三道自愈：有的场景窗口既没隐藏也没拿到焦点（例如被别的应用持续盖着），
+  // 上面两个事件都不会来，桌面就停在 leaveOut 的半透明帧上。这里加一条定时检查，
+  // 窗口可见却还在离场态就强制复位，保证用户看到的永远是可点的桌面。
+  setInterval(() => {
+    if (!leaving) return;
+    if (document.visibilityState !== 'visible') return;
+    if (document.hidden) return;
+    leaving = false;
+    body.classList.remove('leaving');
+    body.classList.add('revealed');
+  }, 1000);
 }
 
 init();

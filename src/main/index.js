@@ -20,6 +20,15 @@ const icons = require('./icons');
 const winquery = require('./winquery');
 const rules = require('./rules');
 const taskbar = require('./taskbar');
+const { sinkDesktopBelowApps } = require('./desktop-z');
+
+// 桌面层必须长期待在其它窗口之下（否则打开的资源管理器会被它盖住），
+// 但 Chromium 会把"被遮挡"的窗口判定为不可见，进而把鼠标输入整条丢掉——
+// 表现就是桌面图标点了没反应、双击打不开。这里关掉遮挡降级与渲染降级，
+// 让桌面层即使位于底层也继续接收并处理输入。
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
 
 let introWindow = null;
 let desktopWindow = null;
@@ -54,10 +63,41 @@ function webPreferences() {
   return {
     preload: PRELOAD,
     contextIsolation: true,
-    nodeIntegration: false
+    nodeIntegration: false,
+    // 桌面层被压到所有应用之下后，Chromium 会判定它"被遮挡"并给页面降频，
+    // 结果就是点击进来的动画/自愈定时器一起停摆（表现为点完一次就"卡死"）。
+    // 桌面层与 Dock 都是必须一直活着的界面，关掉后台节流。
+    backgroundThrottling: false
   };
 }
 
+/** 把桌面层压回所有应用窗口之下的定时器 */
+let sinkTimer = null;
+
+/**
+ * 把桌面层压回 Progman 之上（即所有应用窗口之下）。
+ *
+ * 桌面层是替代系统壁纸的全屏透明窗，它天然会和"普通窗口"抢同一个层级：
+ * 一旦被点击激活就会跑到最前面，把用户已经打开的资源管理器/浏览器整块盖住。
+ * System 没有"置底且仍可交互"的 API，只能按句柄做 SetWindowPos，插到 Progman 之后。
+ *
+ * @param {number} [delay=0] 延迟毫秒数，用于等窗口真正完成 show/激活
+ */
+function sinkDesktop(delay) {
+  if (sinkTimer) clearTimeout(sinkTimer);
+  sinkTimer = setTimeout(() => {
+    sinkTimer = null;
+    if (!desktopWindow || desktopWindow.isDestroyed()) return;
+    let hwnd = 0;
+    try { hwnd = desktopWindow.getNativeWindowHandle().readUInt32LE(0); } catch (_) { hwnd = 0; }
+    if (!hwnd) return;
+    sinkDesktopBelowApps(hwnd).then((res) => {
+      if (res !== 'OK') console.warn('[desktop] z 序归位未生效:', res);
+    });
+  }, delay || 0);
+}
+
+/** 整块主显示器边界（桌面层需要铺满到屏幕最底边） */
 function primaryBounds() {
   return screen.getPrimaryDisplay().bounds;
 }
@@ -65,6 +105,24 @@ function primaryBounds() {
 /** 当前存活的 Dock 窗口列表 */
 function liveDocks() {
   return dockWindows.filter((w) => w && !w.isDestroyed());
+}
+
+/**
+ * Dock 置顶守护。
+ * Windows 11 的桌面宿主窗口(explorer 的 DesktopHost)会周期性挤到 z 序顶端，实测
+ * Dock 虽然 visible=true 且带 topmost 样式，鼠标点击却落到 explorer 的桌面窗口上，
+ * 用户点 Dock 图标没有任何反应。这里按固定间隔重申置顶属性——不抢焦点、移动窗口。
+ */
+let dockTopTimer = null;
+function startDockTopGuard() {
+  if (dockTopTimer) return;
+  dockTopTimer = setInterval(() => {
+    for (const win of liveDocks()) {
+      if (!win.isVisible()) continue;
+      try { win.setAlwaysOnTop(true, 'screen-saver'); } catch (_) { /* 忽略 */ }
+    }
+  }, 4000);
+  if (dockTopTimer.unref) dockTopTimer.unref();
 }
 
 /** 向所有 Dock 广播 */
@@ -101,7 +159,7 @@ function createIntroWindow() {
     webPreferences: webPreferences()
   });
   introWindow.setAlwaysOnTop(true, 'screen-saver');
-  introWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  introWindow.setVisibleOnAllWorkspaces(true);
   introWindow.loadFile(renderer('intro.html'));
   introWindow.on('closed', () => { introWindow = null; });
   if (DEV) introWindow.webContents.once('did-finish-load', () => introWindow.webContents.openDevTools({ mode: 'detach' }));
@@ -130,10 +188,29 @@ function createDesktopWindow() {
   // 桌面层不置顶：它是"桌面的替代物"，必须待在普通窗口之下，
   // 否则从桌面双击打开的资源管理器 / 浏览器会被这层全屏透明窗完全遮住，
   // 用户看到的现象就是"双击图标没有任何反应"。
-  desktopWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  desktopWindow.setVisibleOnAllWorkspaces(true);
+  // 注意：这里不能 setFocusable(false)。桌面层必须能被点击激活，否则 Chromium 会把
+  // 它当成"不可交互"的窗口，鼠标消息直接不投递到页面——实测双击图标时 body 上一个
+  // mousedown/click 事件都收不到，桌面彻底点不动。
+  // 正确的做法是保持可交互，改用"压回底层"解决抢前台：见 sinkDesktop()。
+  // 铺满整块屏幕：桌面层的职责是"替代系统桌面"，必须覆盖到屏幕最底边（含被原生
+  // 任务栏占用的那一条），否则窗口实际高度会等于 workArea，屏幕底部留出一条
+  // 88px 的原生壁纸带，落在带外的桌面图标既看不见也点不到。
+  const coverScreen = () => {
+    if (!desktopWindow || desktopWindow.isDestroyed()) return;
+    const { x, y, width, height } = primaryBounds();
+    const b = desktopWindow.getBounds();
+    if (b.x !== x || b.y !== y || b.width !== width || b.height !== height) {
+      console.log('[desktop] 修正桌面层尺寸', `${b.width}x${b.height}@${b.x},${b.y}`,
+        '->', `${width}x${height}@${x},${y}`);
+      try { desktopWindow.setBounds({ x, y, width, height }); } catch (_) { /* 忽略 */ }
+    }
+  };
   desktopWindow.webContents.once('did-finish-load', () => {
     if (!desktopWindow || desktopWindow.isDestroyed()) return;
+    coverScreen();
     if (!desktopWindow.isVisible()) desktopWindow.showInactive();
+    sinkDesktop(200);
     if (desktopRevealPending) {
       desktopWindow.webContents.send('desktop-reveal');
       desktopRevealPending = false;
@@ -141,7 +218,15 @@ function createDesktopWindow() {
   });
   desktopWindow.once('ready-to-show', () => {
     if (desktopWindow && !desktopWindow.isDestroyed() && !desktopWindow.isVisible()) desktopWindow.showInactive();
+    coverScreen();
+    sinkDesktop(200);
   });
+  // 点桌面会把全屏桌面层激活并提到最前，那样会把用户已经打开的资源管理器/浏览器整块盖住。
+  // 每次它一被激活就压回 Progman 之上（所有应用窗口之下），用户视觉上就是"桌面一直在最底层"。
+  desktopWindow.on('focus', () => sinkDesktop(150));
+  // 任务栏接管/恢复会改变工作区，Windows 常常顺手把这条全屏窗缩回 workArea，再补一次
+  screen.on('display-metrics-changed', coverScreen);
+  screen.on('display-changed', coverScreen);
   desktopWindow.loadFile(renderer('desktop.html'));
   desktopWindow.on('closed', () => { desktopWindow = null; });
   return desktopWindow;
@@ -151,6 +236,7 @@ function createDesktopWindow() {
 function revealDesktop() {
   if (!desktopWindow || desktopWindow.isDestroyed()) createDesktopWindow();
   if (!desktopWindow.isVisible()) desktopWindow.showInactive();
+  sinkDesktop(300);
   if (!desktopWindow.webContents.isLoading()) {
     desktopWindow.webContents.send('desktop-reveal');
     desktopRevealPending = false;
@@ -164,6 +250,7 @@ function finishIntro() {
   introWindow = null;
   revealDesktop();
   if (!liveDocks().length) createAllDockWindows();
+  startDockTopGuard();
   startRunningMonitor();
   restartBadgeTimer();
 }
@@ -248,6 +335,10 @@ async function applyTaskbarTakeover(settings) {
   if (!taskbar.IS_WIN) return { active: false, reason: 'unsupported-platform' };
   const want = settings.takeoverTaskbar !== false;
 
+  // 无论本次是否接管，启动都先做一次无条件自愈：上一次进程若被强杀，
+  // Shell_TrayWnd 会一直停在隐藏状态，用户此后完全没有原生任务栏。
+  try { await taskbar.healIfHidden(); } catch (_) { /* 自愈失败不影响后续 */ }
+
   if (want && !taskbarActive) {
     try {
       const res = await taskbar.start({ hideForeign: settings.hideForeignTaskbar === true });
@@ -261,7 +352,8 @@ async function applyTaskbarTakeover(settings) {
       taskbarActive = false;
       console.error('[taskbar] 接管失败:', err.message);
     }
-  } else if (!want && taskbarActive) {
+  } else if (!want) {
+    // 即使本次没有接管，也要停掉可能残留的守护并恢复一次，保证任务栏可见。
     try {
       await taskbar.stop({ restore: true });
     } catch (err) {
@@ -296,7 +388,7 @@ function createDockWindow(display, settings) {
   });
 
   win.setAlwaysOnTop(true, 'screen-saver');
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.setVisibleOnAllWorkspaces(true);
   win.loadFile(renderer('index.html'));
   win.on('closed', () => { dockWindows = dockWindows.filter((item) => item !== win); });
   win.on('blur', () => {
@@ -868,12 +960,16 @@ app.on('before-quit', () => {
   runningTimer = null;
   badgeTimer = null;
 
-  // 退出前必须把系统任务栏还回去，否则用户会失去原生任务栏。
-  // 用独立进程执行恢复，避免主进程退出打断异步调用。
-  if (taskbarActive) {
-    try { taskbar.stopDetached(); } catch (err) { console.error('[taskbar] 退出恢复失败:', err.message); }
-    taskbarActive = false;
+  // 退出前无条件把系统任务栏还回去，否则用户会失去原生任务栏。
+  // 不判断 taskbarActive：上次进程残留的隐藏状态同样需要被清掉。
+  // 退出阶段必须"同步"执行：异步恢复进程常常还没走到 ShowWindow，主进程就已经没了。
+  let ok = false;
+  try { ok = taskbar.restoreSync(); } catch (err) { console.error('[taskbar] 退出恢复异常:', err.message); }
+  if (!ok) {
+    // 同步恢复没确认成功，再补一条异步分离进程兜底，不让用户失去任务栏。
+    try { taskbar.stopDetached(); } catch (err) { console.error('[taskbar] 退出兜底恢复失败:', err.message); }
   }
+  taskbarActive = false;
 });
 
 // 说明：显示器插拔 / 分辨率变化的事件监听已注册在 app.whenReady() 内，

@@ -20,7 +20,7 @@
  * 都只记录状态并静默降级，绝不阻塞应用启动。
  */
 
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const IS_WIN = process.platform === 'win32';
 
@@ -28,6 +28,8 @@ const IS_WIN = process.platform === 'win32';
 let guard = null;
 let originState = -1;           // ABM_GETSTATE 原始值，-1 表示未知
 let started = false;
+/** 崩溃兜底看门狗进程 PID */
+let watchdogPid = 0;
 let lastError = null;
 let hideRounds = 0;
 let foreignHidden = false;      // 本次接管是否连带隐藏了第三方任务栏替换程序的窗口
@@ -62,6 +64,16 @@ public class GooseTaskbarNative {
   [DllImport("user32.dll")]
   public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+  public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+  [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+  public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+  [DllImport("user32.dll")]
+  public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+    int X, int Y, int cx, int cy, uint uFlags);
+
   [DllImport("user32.dll")]
   public static extern bool IsWindowVisible(IntPtr hWnd);
 
@@ -81,6 +93,14 @@ public class GooseTaskbarNative {
   private const int ABM_SETSTATE = 0x0000000A;
   private const int SW_HIDE = 0;
   private const int SW_SHOW = 5;
+
+  private const int GWL_STYLE = -16;
+  private const int WS_VISIBLE = 0x10000000;
+  private const uint SWP_NOSIZE = 0x0001;
+  private const uint SWP_NOMOVE = 0x0002;
+  private const uint SWP_NOZORDER = 0x0004;
+  private const uint SWP_FRAMECHANGED = 0x0020;
+  private const uint SWP_SHOWWINDOW = 0x0040;
 
   private static int _count = 0;
   private static bool _foreign = false;
@@ -142,8 +162,18 @@ public class GooseTaskbarNative {
       foreign = IsForeignBar(cls, tb.ToString());
     }
     if (bar || foreign) {
+      // ShowWindow 是跨进程调用：对 explorer 拥有的 Shell_TrayWnd 常常"返回成功但窗口
+      // 仍不可见"（实测 ShowWindow(SW_SHOW) 后样式里依然没有 WS_VISIBLE，用户从此
+      // 彻底失去系统任务栏）。因此这里必须补一条硬恢复：直接补上 WS_VISIBLE 样式位
+      // 再 SetWindowPos 刷新框架，调用方以 IsWindowVisible 的真实结果判定成败。
       ShowWindow(hWnd, SW_SHOW);
-      _count++;
+      if (!IsWindowVisible(hWnd)) {
+        int style = GetWindowLong(hWnd, GWL_STYLE);
+        SetWindowLong(hWnd, GWL_STYLE, style | WS_VISIBLE);
+        SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0,
+          SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+      }
+      if (IsWindowVisible(hWnd)) _count++;
     }
     return true;
   }
@@ -223,17 +253,87 @@ while ($true) {
   Start-Sleep -Milliseconds 800
 }
 try { $r = [GooseTaskbarNative]::ShowAllBars() } catch { $r = -1 }
-if ($origin -ge 0) { try { [GooseTaskbarNative]::SetState($origin) } catch { } }
 Write-Output ('GOOSE_STOP=1 restored=' + $r)
 `;
+}
+
+/**
+ * 崩溃兜底看门狗：一个与主进程"彻底脱钩"的小脚本。
+ *
+ * 守护进程(guard)是主进程的子进程，用户用任务管理器结束进程树、或 taskkill /T 时
+ * 会被一起杀掉，于是 Shell_TrayWnd 永远停在隐藏状态——用户从此没有任务栏，
+ * 这是最严重的后果。实测：强杀进程树后 12 秒任务栏依然不回来。
+ *
+ * 这个看门狗用 Start-Process 二次启动，父进程不是本应用，杀进程树碰不到它。
+ * 它只做一件事：轮询主进程 PID，一旦发现主进程消失就恢复系统任务栏，然后退出。
+ */
+function buildWatchdogScript(parentPid) {
+  const pid = Number.isFinite(parentPid) && parentPid > 0 ? parentPid : 0;
+  if (!pid) return '';
+  return `
+$ErrorActionPreference = 'SilentlyContinue'
+$parentPid = ${pid}
+while ($true) {
+  if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 1500
+}
+try {
+  ${addTypeBlock()}
+} catch {
+  exit 11
+}
+try { [GooseTaskbarNative]::ShowAllBars() } catch { }
+exit 0
+`;
+}
+
+/** 以"二次脱钩"方式启动看门狗进程 */
+function startWatchdog(parentPid) {
+  const inner = buildWatchdogScript(parentPid);
+  if (!inner) return;
+  const b64 = encodeCommand(inner);
+  const launcher = `
+$ErrorActionPreference = 'SilentlyContinue'
+$p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-EncodedCommand','${b64}') -WindowStyle Hidden -PassThru
+if ($p) { Write-Output ('GOOSE_WATCHDOG=' + $p.Id) }
+`;
+  try {
+    const child = spawnPowerShell(launcher);
+    let out = '';
+    child.stdout.on('data', (d) => { out += d.toString('utf8'); });
+    const timer = setTimeout(() => { try { child.kill(); } catch (_) { /* ignore */ } }, 15000);
+    child.on('exit', () => {
+      clearTimeout(timer);
+      const m = /GOOSE_WATCHDOG=(\d+)/.exec(out);
+      if (m) {
+        watchdogPid = Number(m[1]);
+        console.log('[taskbar] 看门狗已启动，PID =', watchdogPid);
+      } else {
+        console.warn('[taskbar] 看门狗启动结果未知:', out.trim() || '(无输出)');
+      }
+    });
+    child.on('error', (err) => { clearTimeout(timer); console.warn('[taskbar] 看门狗启动失败:', err.message); });
+  } catch (err) {
+    console.warn('[taskbar] 看门狗启动异常:', err.message);
+  }
+}
+
+/** 停掉看门狗（正常退出时由恢复流程负责，不需要它再兜底） */
+function stopWatchdog() {
+  if (!watchdogPid) return;
+  try {
+    spawnSync('taskkill', ['/F', '/PID', String(watchdogPid)], { windowsHide: true, stdio: 'ignore' });
+  } catch (_) { /* ignore */ }
+  watchdogPid = 0;
 }
 
 /** 一次性恢复脚本：显示所有任务栏并写回原始 AppBar 状态 */
 function buildRestoreScript(state, hideForeign) {
   const safeState = Number.isFinite(state) && state >= 0 ? state : -1;
-  const setState = safeState >= 0
-    ? `try { [GooseTaskbarNative]::SetState(${safeState}) } catch { }`
-    : '';
+  // 不再回写 AppBar 状态：我们全程只用 ShowWindow 隐藏 / 显示任务栏，从未修改过
+  // 用户的"自动隐藏"设置，回写反而会把读到的错误值写进注册表（实测 ABM_GETSTATE
+  // 在任务栏已被隐藏后会返回 1，写回后任务栏变成自动隐藏，退出应用就"消失"了）。
+  const setState = '';
   return `
 $ErrorActionPreference = 'SilentlyContinue'
 try {
@@ -243,8 +343,7 @@ try {
 }
 [GooseTaskbarNative]::SetForeign($${hideForeign ? 'true' : 'false'})
 try { $n = [GooseTaskbarNative]::ShowAllBars() } catch { $n = -1 }
-${setState}
-Write-Output ('GOOSE_RESTORED=' + $n)
+${setState}Write-Output ('GOOSE_RESTORED=' + $n)
 `;
 }
 
@@ -332,6 +431,7 @@ async function start(options) {
   }
 
   guard = child;
+  startWatchdog(process.pid);
 
   child.stdout.on('data', (d) => {
     const text = d.toString('utf8');
@@ -403,16 +503,35 @@ async function stop(options) {
     try { guard.kill(); } catch (_) { /* ignore */ }
     guard = null;
   }
+  stopWatchdog();
   started = false;
 
   if (!IS_WIN || !restore) return { ok: true, restored: false };
 
   const res = await runOnce(buildRestoreScript(originState, foreignHidden), 12000);
-  const restored = /GOOSE_RESTORED=/.test(res.out);
+  // 只看"脚本跑通了"会误判：ShowWindow 对 Shell_TrayWnd 可能返回成功但窗口仍不可见，
+  // 必须核对真正被恢复的窗口数，为 0 就说明用户的任务栏还藏着。
+  const m = /GOOSE_RESTORED=(-?\d+)/.exec(res.out);
+  const restored = !!m && Number(m[1]) > 0;
   if (!restored) {
-    console.warn('[taskbar] 恢复任务栏未返回预期结果:', res.error || res.out);
+    console.warn('[taskbar] 恢复任务栏未成功:', res.error || res.out.trim() || '无输出');
   }
   return { ok: restored, originState, output: res.out.trim() };
+}
+
+/**
+ * 启动自愈：上一次进程若被强杀或崩溃退出，Shell_TrayWnd 会一直停在隐藏状态，
+ * 用户此后没有系统任务栏。在接管之前先做一次无条件恢复，把状态拉回可见。
+ * @returns {Promise<boolean>} 本次是否真的恢复出了任务栏窗口
+ */
+async function healIfHidden() {
+  if (!IS_WIN) return false;
+  const res = await runOnce(buildRestoreScript(-1, false), 12000);
+  const m = /GOOSE_RESTORED=(-?\d+)/.exec(res.out);
+  const n = m ? Number(m[1]) : 0;
+  if (n > 0) console.log('[taskbar] 启动自愈：已确保系统任务栏可见');
+  else console.warn('[taskbar] 启动自愈未确认任务栏状态:', res.error || res.out.trim() || '无输出');
+  return n > 0;
 }
 
 /**
@@ -431,6 +550,7 @@ function stopDetached(options) {
     try { guard.kill(); } catch (_) { /* 守护进程可能已退出 */ }
     guard = null;
   }
+  stopWatchdog();
   started = false;
 
   if (!IS_WIN || !restore) return;
@@ -453,6 +573,36 @@ function stopDetached(options) {
   }
 }
 
+/**
+ * 同步恢复系统任务栏。
+ *
+ * 退出阶段不能用异步的 stop()/stopDetached()：主进程一退出，它们拼出去的恢复动作
+ * 可能还没执行到 ShowWindow 就被系统掐掉，用户就会永久失去任务栏（实测正是一次
+ * 正常退出后 Shell_TrayWnd 仍是隐藏）。这里改成同步阻塞，宁可让退出慢 2 秒，
+ * 也必须把任务栏还原。
+ * @returns {boolean} 是否确认恢复出了可见的任务栏
+ */
+function restoreSync() {
+  if (!IS_WIN) return false;
+  try {
+    const res = spawnSync('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy', 'Bypass',
+      '-WindowStyle', 'Hidden',
+      '-EncodedCommand', encodeCommand(buildRestoreScript(originState, foreignHidden))
+    ], { windowsHide: true, timeout: 12000, encoding: 'utf8' });
+    const out = (res && res.stdout) || '';
+    const m = /GOOSE_RESTORED=(-?\d+)/.exec(out);
+    const ok = !!m && Number(m[1]) > 0;
+    if (!ok) console.warn('[taskbar] 同步恢复未确认:', (res && res.stderr) || out.trim() || '无输出');
+    return ok;
+  } catch (err) {
+    console.warn('[taskbar] 同步恢复异常:', err.message);
+    return false;
+  }
+}
+
 /** 当前接管状态（供 IPC / 设置面板展示） */
 function status() {
   return {
@@ -470,5 +620,7 @@ module.exports = {
   start,
   stop,
   stopDetached,
+  restoreSync,
+  healIfHidden,
   status
 };
